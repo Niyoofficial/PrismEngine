@@ -95,8 +95,19 @@ target_link_libraries(${PROJECT_NAME} PRIVATE yaml-cpp::yaml-cpp)
 find_package(crossguid CONFIG REQUIRED)
 target_link_libraries(${PROJECT_NAME} PRIVATE crossguid)
 
-find_package(directx-dxc CONFIG REQUIRED)
-target_link_libraries(${PROJECT_NAME} PRIVATE Microsoft::DirectXShaderCompiler)
+#[[find_package(directx-dxc CONFIG REQUIRED)
+target_link_libraries(${PROJECT_NAME} PRIVATE Microsoft::DirectXShaderCompiler)]]
+
+# Remove after DXC version with supported ResourceDescriptorHeap will be released
+list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/../../ThirdParty/DXC")
+find_package(DXC REQUIRED)
+
+target_link_libraries(${PROJECT_NAME} PRIVATE DXC)
+
+get_target_property(DXC_INCLUDES DXC INTERFACE_INCLUDE_DIRECTORIES)
+
+message(STATUS "DXC target includes: ${DXC_INCLUDES}")
+message(STATUS "DXC header expected: ${DXC_INCLUDES}/dxc/dxcapi.h")
 
 if (PE_RENDER_BACKEND_D3D12)
 	target_compile_definitions(${PROJECT_NAME} PUBLIC "PE_SUPPORT_D3D12=1")
