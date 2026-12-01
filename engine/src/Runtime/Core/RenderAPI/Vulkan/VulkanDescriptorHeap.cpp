@@ -13,7 +13,8 @@ bool VulkanDescriptorHeap::Create(VkDeviceSize applicationCapacity, VkDeviceSize
 		return false;
 	}
 
-	if (applicationCapacity == 0 || heapAddressAlignment == 0 || reservedOffsetAlignment == 0 || reservedSize == 0)
+	// reservedSize may legitimately be 0: the implementation needs no reserved range within the heap
+	if (applicationCapacity == 0 || heapAddressAlignment == 0 || reservedOffsetAlignment == 0)
 	{
 		return false;
 	}
@@ -22,16 +23,19 @@ bool VulkanDescriptorHeap::Create(VkDeviceSize applicationCapacity, VkDeviceSize
 	const VkDevice device = renderDevice.GetDevice();
 	const VmaAllocator allocator = renderDevice.GetAllocator();
 
-	m_reservedOffset = AlignUp(applicationCapacity, reservedOffsetAlignment);
-	m_reservedSize = reservedSize;
+	const VkDeviceSize alignedCapacity = AlignUp(applicationCapacity, reservedOffsetAlignment);
 
-	if (m_reservedOffset > std::numeric_limits<VkDeviceSize>::max() - m_reservedSize)
+	if (alignedCapacity > std::numeric_limits<VkDeviceSize>::max() - reservedSize)
 	{
 		Destroy();
 		return false;
 	}
 
-	m_totalSize = m_reservedOffset + m_reservedSize;
+	// an empty reserved range is described at offset 0 so that it stays within the heap
+	m_reservedOffset = reservedSize == 0 ? 0 : alignedCapacity;
+	m_reservedSize = reservedSize;
+
+	m_totalSize = alignedCapacity + reservedSize;
 
 	const VkBufferCreateInfo bufferInfo{
 		.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,

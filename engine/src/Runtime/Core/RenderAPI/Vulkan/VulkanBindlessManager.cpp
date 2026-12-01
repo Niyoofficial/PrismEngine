@@ -66,8 +66,7 @@ VulkanBindlessManager::VulkanBindlessManager()
 	PE_ASSERT(heapProperties.bufferDescriptorAlignment > 0);
 	PE_ASSERT(heapProperties.samplerDescriptorAlignment > 0);
 
-	PE_ASSERT(heapProperties.minResourceHeapReservedRange > 0);
-	PE_ASSERT(heapProperties.minSamplerHeapReservedRange > 0);
+	// minResourceHeapReservedRange / minSamplerHeapReservedRange may be 0 - the implementation needs no reserved range
 
 	m_resourceHeapAlignment = heapProperties.resourceHeapAlignment;
 	m_samplerHeapAlignment = heapProperties.samplerHeapAlignment;
