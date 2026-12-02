@@ -83,6 +83,15 @@ The Vulkan backend requires a GPU and driver supporting Vulkan 1.3 and the follo
 The Vulkan SDK must be installed and available to the build environment. The VK_LAYER_KHRONOS_validation validation
 layer is also configured by the engine for Vulkan validation.
 
+#### NVIDIA Driver Requirements
+
+The Vulkan backend uses `ResourceDescriptorHeap` via `VK_EXT_descriptor_heap` extension, which is not yet fully supported by all GPU vendors and driver versions.
+
+You need to install the NVIDIA Vulkan Beta Driver 597.33 to ensure proper functionality.
+
+- [NVIDIA Vulkan Beta Drivers](https://developer.nvidia.com/vulkan-driver)
+- [Download NVIDIA Vulkan Beta Driver 597.33 (Windows 10/11)](https://developer.nvidia.com/downloads/assets/gameworks/downloads/secure/Vulkan_Beta_Drivers/597.33_quadrogeforce_win11_win10-dch_64bit_international.exe)
+
 ## Features
 
 | Feature                   | Description                                                                                                                                     
