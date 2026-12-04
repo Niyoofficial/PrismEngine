@@ -1188,6 +1188,7 @@ void PBRSceneRenderPipeline::RenderSelectionOutlinePass(RenderContext* renderCon
 				.depthEnable = false,
 				.depthWriteEnable = false
 			},
+			.vertexStrideMode = VertexStrideMode::Dynamic,
 		});
 
 		auto [vb, ib] = RenderDevice::Get().GetVertexBufferCache().GetOrCreateMeshBuffers(m_defaultVertexAttributeList, renderInfo.selectedProxy->GetMeshAsset());
