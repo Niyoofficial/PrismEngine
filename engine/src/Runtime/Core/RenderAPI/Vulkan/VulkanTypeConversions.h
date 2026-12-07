@@ -1,7 +1,6 @@
 #pragma once
 
 #include <vk_mem_alloc.h>
-#include <vulkan/vulkan_core.h>
 #include "Prism/Render/RenderTypes.h"
 #include "Prism/Render/Shader.h"
 #include "Prism/Utilities/Flags.h"

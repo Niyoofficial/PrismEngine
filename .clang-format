@@ -55,3 +55,4 @@ SeparateDefinitionBlocks: Always
 InsertBraces: true
 TabWidth: 4
 UseTab: Always
+SortIncludes: false

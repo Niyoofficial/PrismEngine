@@ -1,11 +1,17 @@
 #pragma once
 
-#include <vulkan/vulkan_core.h>
+#include <map>
+#include <tuple>
+#include <volk.h>
 #include "Prism/Render/RenderCommandList.h"
 #include "Prism/Render/RenderResourceView.h"
+#include "VulkanDynamicBufferAllocator.h"
 
 namespace Prism::Render::Vulkan
 {
+struct VulkanPushConstantBlock;
+class VulkanBufferView;
+
 struct PendingColorClear
 {
 	Ref<TextureView> view;
@@ -44,7 +50,7 @@ public:
 
 	void SetTextures(const std::vector<Ref<TextureView>>& textureViews, const std::wstring& paramName) override;
 	void SetBuffers(const std::vector<Ref<BufferView>>& bufferViews, const std::vector<std::any> dynamicAllocations,
-	                const std::wstring& paramName) override;
+					const std::wstring& paramName) override;
 
 	void ClearRenderTargetView(const Ref<TextureView>& rtv, glm::float4* clearColor) override;
 	void ClearDepthStencilView(const Ref<TextureView>& dsv, Flags<ClearFlags> flags, DepthStencilValue* clearValue) override;
@@ -59,13 +65,13 @@ public:
 	void UpdateTexture(const Ref<Texture>& texture, RawData data, int32_t subresourceIndex) override;
 
 	void CopyBufferRegion(const Ref<Buffer>& dest, int64_t destOffset, const Ref<Buffer>& src, int64_t srcOffset,
-	                      int64_t numBytes) override;
+						  int64_t numBytes) override;
 	void CopyBufferRegion(const Ref<Texture>& dest, glm::int3 destLoc, int32_t destSubresourceIndex, const Ref<Buffer>& src,
-	                      int64_t srcOffset) override;
+						  int64_t srcOffset) override;
 	void CopyTextureRegion(const Ref<Buffer>& dest, int64_t destOffset, const Ref<Texture>& src, int32_t srcSubresourceIndex,
-	                       Box3I srcBox) override;
+						   Box3I srcBox) override;
 	void CopyTextureRegion(const Ref<Texture>& dest, glm::int3 destLoc, int32_t destSubresourceIndex, const Ref<Texture>& src,
-	                       int32_t srcSubresourceIndex, Box3I srcBox) override;
+						   int32_t srcSubresourceIndex, Box3I srcBox) override;
 
 	void RenderImGui(Swapchain* swapchain, int32_t backbufferIndex, ImDrawData* drawData) override;
 
@@ -83,7 +89,20 @@ protected:
 	void Close() override;
 
 private:
-	void BindDescriptorSets(PipelineStateType type);
+	struct DynamicBufferDescriptor
+	{
+		Ref<RenderResourceView> view;
+		DynamicBufferAllocator::Allocation allocation;
+		uint32_t bindlessIndex = UINT32_MAX;
+	};
+
+	struct DynamicBufferBinding
+	{
+		DynamicBufferAllocator::Allocation allocation;
+		uint32_t bindlessIndex = UINT32_MAX;
+	};
+
+	void BindDescriptorHeapsAndConstants(PipelineStateType type);
 
 	void SetupDrawOrDispatch(PipelineStateType type);
 
@@ -94,8 +113,11 @@ private:
 	VkCommandPool m_commandPool = VK_NULL_HANDLE;
 	VkCommandBuffer m_commandBuffer = VK_NULL_HANDLE;
 
-	GraphicsPipelineStateDesc m_currentGraphicsPSO;
-	ComputePipelineStateDesc m_currentComputePSO;
+	GraphicsPipelineStateDesc m_currentGraphicsPSO{};
+	std::vector<VulkanPushConstantBlock> m_currentGraphicsPushConstantBlocks;
+
+	ComputePipelineStateDesc m_currentComputePSO{};
+	std::vector<VulkanPushConstantBlock> m_currentComputePushConstantBlocks;
 
 	std::vector<Ref<TextureView>> m_renderTargetViews;
 	Ref<TextureView> m_depthStencilView;
@@ -107,5 +129,8 @@ private:
 	bool m_renderingActive = false;
 
 	std::unordered_map<std::wstring, std::vector<Ref<RenderResourceView>>> m_boundResources;
+	std::unordered_map<std::wstring, std::vector<DynamicBufferBinding>> m_boundDynamicBuffers;
+	std::vector<DynamicBufferDescriptor> m_dynamicBufferDescriptors;
+	std::map<std::tuple<VulkanBufferView*, int64_t, int64_t, int64_t>, uint32_t> m_dynamicDescriptorCache;
 };
 } // namespace Prism::Render::Vulkan

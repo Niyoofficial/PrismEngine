@@ -1,36 +1,19 @@
 #include "VulkanRenderCommandList.h"
 
-#include <vulkan/vulkan_core.h>
-
+#include <volk.h>
+#include "VulkanBindlessManager.h"
 #include "VulkanBuffer.h"
 #include "VulkanBufferView.h"
-#include "VulkanPipelineLayoutCache.h"
 #include "VulkanRenderDevice.h"
 #include "VulkanTexture.h"
 #include "VulkanTextureView.h"
 #include "VulkanTypeConversions.h"
-
-namespace
-{
-PFN_vkCmdBeginDebugUtilsLabelEXT vkCmdBeginDebugUtilsLabelEXTFunction = nullptr;
-PFN_vkCmdEndDebugUtilsLabelEXT vkCmdEndDebugUtilsLabelEXTFunction = nullptr;
-PFN_vkCmdInsertDebugUtilsLabelEXT vkCmdInsertDebugUtilsLabelEXTFunction = nullptr;
-} // namespace
 
 namespace Prism::Render::Vulkan
 {
 VulkanRenderCommandList::VulkanRenderCommandList()
 {
 	const auto& device = VulkanRenderDevice::Get();
-
-	vkCmdBeginDebugUtilsLabelEXTFunction = reinterpret_cast<PFN_vkCmdBeginDebugUtilsLabelEXT>(
-		vkGetDeviceProcAddr(device.GetDevice(), "vkCmdBeginDebugUtilsLabelEXT"));
-
-	vkCmdEndDebugUtilsLabelEXTFunction =
-		reinterpret_cast<PFN_vkCmdEndDebugUtilsLabelEXT>(vkGetDeviceProcAddr(device.GetDevice(), "vkCmdEndDebugUtilsLabelEXT"));
-
-	vkCmdInsertDebugUtilsLabelEXTFunction = reinterpret_cast<PFN_vkCmdInsertDebugUtilsLabelEXT>(
-		vkGetDeviceProcAddr(device.GetDevice(), "vkCmdInsertDebugUtilsLabelEXT"));
 
 	uint32_t queueFamily = 0;
 
@@ -79,6 +62,11 @@ VulkanRenderCommandList::~VulkanRenderCommandList()
 {
 	const auto& device = VulkanRenderDevice::Get();
 
+	for (const auto& descriptor : m_dynamicBufferDescriptors)
+	{
+		device.GetBindlessManager()->FreeResource(descriptor.bindlessIndex);
+	}
+
 	if (m_commandBuffer)
 	{
 		vkFreeCommandBuffers(device.GetDevice(), m_commandPool, 1, &m_commandBuffer);
@@ -113,9 +101,31 @@ void VulkanRenderCommandList::Dispatch(const glm::int3 threadGroupCount)
 	vkCmdDispatch(m_commandBuffer, threadGroupCount.x, threadGroupCount.y, threadGroupCount.z);
 }
 
-void VulkanRenderCommandList::SetPSO(const GraphicsPipelineStateDesc& desc) { m_currentGraphicsPSO = desc; }
+void VulkanRenderCommandList::SetPSO(const GraphicsPipelineStateDesc& desc)
+{
+	m_currentGraphicsPSO = desc;
 
-void VulkanRenderCommandList::SetPSO(const ComputePipelineStateDesc& desc) { m_currentComputePSO = desc; }
+	auto* compiler = VulkanRenderDevice::Get().GetVulkanShaderCompiler();
+
+	const auto& vs = compiler->GetOrCreateShader(desc.vs);
+	const auto& ps = compiler->GetOrCreateShader(desc.ps);
+
+	const std::vector reflections = {&vs.reflection, &ps.reflection};
+
+	m_currentGraphicsPushConstantBlocks = VulkanShaderReflection::BuildPushConstantLayout(reflections);
+}
+
+void VulkanRenderCommandList::SetPSO(const ComputePipelineStateDesc& desc)
+{
+	m_currentComputePSO = desc;
+	auto* compiler = VulkanRenderDevice::Get().GetVulkanShaderCompiler();
+
+	const auto& cs = compiler->GetOrCreateShader(desc.cs);
+
+	const std::vector reflections = {&cs.reflection};
+
+	m_currentComputePushConstantBlocks = VulkanShaderReflection::BuildPushConstantLayout(reflections);
+}
 
 void VulkanRenderCommandList::SetStencilRef(const uint32_t ref)
 {
@@ -198,6 +208,7 @@ void VulkanRenderCommandList::SetTextures(const std::vector<Ref<TextureView>>& t
 	}
 
 	m_boundResources[paramName] = std::move(resources);
+	m_boundDynamicBuffers.erase(paramName);
 }
 
 void VulkanRenderCommandList::SetBuffers(const std::vector<Ref<BufferView>>& bufferViews,
@@ -213,6 +224,60 @@ void VulkanRenderCommandList::SetBuffers(const std::vector<Ref<BufferView>>& buf
 	}
 
 	m_boundResources[paramName] = std::move(resources);
+
+	std::vector<DynamicBufferBinding> dynamicBuffers(bufferViews.size());
+	for (size_t i = 0; i < bufferViews.size(); ++i)
+	{
+		if (!bufferViews[i] || !bufferViews[i]->IsViewOfDynamicResource())
+		{
+			continue;
+		}
+
+		PE_ASSERT(i < dynamicAllocations.size(), "Missing dynamic buffer allocation for {}", WStringToString(paramName));
+		PE_ASSERT(dynamicAllocations[i].type() == typeid(DynamicBufferAllocator::Allocation),
+				  "Invalid dynamic buffer allocation type for {}", WStringToString(paramName));
+
+
+		auto allocation = std::any_cast<DynamicBufferAllocator::Allocation>(dynamicAllocations[i]);
+		PE_ASSERT(allocation.IsValid(), "Invalid dynamic buffer allocation for {}", WStringToString(paramName));
+
+		auto* vulkanBufferView = dynamic_cast<VulkanBufferView*>(bufferViews[i].Raw());
+		PE_ASSERT(vulkanBufferView, "Invalid Vulkan buffer view for {}", WStringToString(paramName));
+		if (!vulkanBufferView)
+		{
+			continue;
+		}
+
+		const auto cacheKey = std::make_tuple(vulkanBufferView, allocation.ringBufferID, allocation.gpuRingAllocation.offset,
+											  allocation.gpuRingAllocation.size);
+		auto cacheIt = m_dynamicDescriptorCache.find(cacheKey);
+		uint32_t bindlessIndex = UINT32_MAX;
+
+		if (cacheIt != m_dynamicDescriptorCache.end())
+		{
+			bindlessIndex = cacheIt->second;
+		}
+		else
+		{
+			bindlessIndex = vulkanBufferView->BuildDynamicDescriptor(allocation);
+			PE_ASSERT(bindlessIndex < VulkanBindlessManager::MaxBindlessDescriptors,
+					  "Invalid dynamic buffer bindless index for {}", WStringToString(paramName));
+			m_dynamicDescriptorCache.emplace(cacheKey, bindlessIndex);
+		}
+
+		dynamicBuffers[i] = {
+			.allocation = allocation,
+			.bindlessIndex = bindlessIndex,
+		};
+
+		m_dynamicBufferDescriptors.push_back({
+			.view = bufferViews[i],
+			.allocation = allocation,
+			.bindlessIndex = bindlessIndex,
+		});
+	}
+
+	m_boundDynamicBuffers[paramName] = std::move(dynamicBuffers);
 }
 
 void VulkanRenderCommandList::ClearRenderTargetView(const Ref<TextureView>& rtv, glm::float4* clearColor)
@@ -676,10 +741,7 @@ void VulkanRenderCommandList::SetMarker(glm::float3 color, std::wstring string)
 		.color = {color.r, color.g, color.b, 1.0f},
 	};
 
-	if (vkCmdInsertDebugUtilsLabelEXTFunction)
-	{
-		vkCmdInsertDebugUtilsLabelEXTFunction(m_commandBuffer, &labelInfo);
-	}
+	vkCmdInsertDebugUtilsLabelEXT(m_commandBuffer, &labelInfo);
 }
 
 void VulkanRenderCommandList::BeginEvent(glm::float3 color, std::wstring string)
@@ -692,19 +754,10 @@ void VulkanRenderCommandList::BeginEvent(glm::float3 color, std::wstring string)
 		.color = {color.r, color.g, color.b, 1.0f},
 	};
 
-	if (vkCmdBeginDebugUtilsLabelEXTFunction)
-	{
-		vkCmdBeginDebugUtilsLabelEXTFunction(m_commandBuffer, &labelInfo);
-	}
+	vkCmdBeginDebugUtilsLabelEXT(m_commandBuffer, &labelInfo);
 }
 
-void VulkanRenderCommandList::EndEvent()
-{
-	if (vkCmdEndDebugUtilsLabelEXTFunction)
-	{
-		vkCmdEndDebugUtilsLabelEXTFunction(m_commandBuffer);
-	}
-}
+void VulkanRenderCommandList::EndEvent() { vkCmdEndDebugUtilsLabelEXT(m_commandBuffer); }
 
 void VulkanRenderCommandList::KeepAlive(const Ref<Buffer>& buffer) { m_pendingStagingBuffers.push_back(buffer); }
 
@@ -719,121 +772,69 @@ void VulkanRenderCommandList::Close()
 	PE_ASSERT(vkEndCommandBuffer(m_commandBuffer) == VK_SUCCESS);
 }
 
-void VulkanRenderCommandList::BindDescriptorSets(PipelineStateType type)
+void VulkanRenderCommandList::BindDescriptorHeapsAndConstants(const PipelineStateType type)
 {
-	auto& device = VulkanRenderDevice::Get();
-	auto* compiler = device.GetVulkanShaderCompiler();
+	VulkanRenderDevice::Get().GetBindlessManager()->BindHeaps(m_commandBuffer);
 
-	std::vector<const VulkanShaderReflection*> reflections;
+	const auto& pushConstantBlocks =
+		type == PipelineStateType::Graphics ? m_currentGraphicsPushConstantBlocks : m_currentComputePushConstantBlocks;
 
-	if (type == PipelineStateType::Graphics)
+	for (const auto& block : pushConstantBlocks)
 	{
-		const auto& vs = compiler->GetOrCreateShader(m_currentGraphicsPSO.vs);
-		const auto& ps = compiler->GetOrCreateShader(m_currentGraphicsPSO.ps);
+		std::vector<uint8_t> pushData(block.size, 0xFF);
 
-		reflections = {&vs.reflection, &ps.reflection};
-	}
-	else
-	{
-		const auto& cs = compiler->GetOrCreateShader(m_currentComputePSO.cs);
-
-		reflections = {&cs.reflection};
-	}
-
-	const VkPipelineLayout pipelineLayout = device.GetPipelineLayoutCache()->GetOrCreatePipelineLayout(reflections);
-
-	const VkPipelineBindPoint bindPoint =
-		type == PipelineStateType::Graphics ? VK_PIPELINE_BIND_POINT_GRAPHICS : VK_PIPELINE_BIND_POINT_COMPUTE;
-
-	auto* bindlessManager = device.GetBindlessManager();
-
-	const VkDescriptorSet bindlessSet = bindlessManager->GetSet();
-
-	VulkanBindlessManager::ResourcesAllocation resources{};
-	bool resourcesAllocated = false;
-
-	for (const auto* reflection : reflections)
-	{
-		for (uint32_t setIndex = 0; setIndex < reflection->GetDescriptorSetCount(); ++setIndex)
+		for (const auto& member : block.members)
 		{
-			const auto& descriptorSet = reflection->GetDescriptorSet(setIndex);
+			uint32_t bindlessIndex = UINT_MAX;
 
-			if (descriptorSet.set != 0)
+			if (const auto it = m_boundResources.find(member.name); it != m_boundResources.end() && !it->second.empty())
 			{
-				continue;
+				RenderResourceView* resourceView = it->second[0].Raw();
+
+				if (const auto* textureView = dynamic_cast<VulkanTextureView*>(resourceView))
+				{
+					bindlessIndex = textureView->GetBindlessIndex();
+				}
+				else if (const auto* bufferView = dynamic_cast<VulkanBufferView*>(resourceView))
+				{
+					if (bufferView->IsViewOfDynamicResource())
+					{
+						const auto bindingsIt = m_boundDynamicBuffers.find(member.name);
+						if (bindingsIt == m_boundDynamicBuffers.end() || bindingsIt->second.empty())
+						{
+							PE_ASSERT_NO_ENTRY("Missing dynamic buffer binding for {}", WStringToString(member.name));
+							continue;
+						}
+						bindlessIndex = bindingsIt->second[0].bindlessIndex;
+					}
+					else
+					{
+						bindlessIndex = bufferView->GetBindlessIndex();
+					}
+				}
 			}
 
-			for (uint32_t bindingIndex = 0; bindingIndex < descriptorSet.binding_count; ++bindingIndex)
-			{
-				const auto* binding = descriptorSet.bindings[bindingIndex];
+			PE_ASSERT(member.size >= sizeof(bindlessIndex), "Push constant member is too small: {}",
+					  WStringToString(member.name));
 
-				if (!binding || !binding->name)
-				{
-					continue;
-				}
+			PE_ASSERT(member.offset + sizeof(bindlessIndex) <= block.size, "Push constant member out of block bounds");
 
-				if (std::strcmp(binding->name, "Resources") != 0)
-				{
-					continue;
-				}
-
-				if (!resourcesAllocated)
-				{
-					resources = bindlessManager->AllocateResources(device.GetFrameIndex());
-					resourcesAllocated = true;
-				}
-
-				for (uint32_t memberIndex = 0; memberIndex < binding->block.member_count; ++memberIndex)
-				{
-					const auto& member = binding->block.members[memberIndex];
-
-					if (!member.name)
-					{
-						continue;
-					}
-
-					PE_ASSERT(member.offset + sizeof(int32_t) <= VulkanBindlessManager::ResourcesSize,
-							  "Resources cbuffer is too large");
-
-					const std::wstring memberName = StringToWString(member.name);
-
-					// missing resources are represented by -1
-					int32_t bindlessIndex = -1;
-
-					if (const auto it = m_boundResources.find(memberName); it != m_boundResources.end() && !it->second.empty())
-					{
-						RenderResourceView* resourceView = it->second[0].Raw();
-
-						uint32_t resourceIndex = UINT32_MAX;
-
-						if (const auto* textureView = dynamic_cast<VulkanTextureView*>(resourceView))
-						{
-							resourceIndex = textureView->GetBindlessIndex();
-						}
-						else if (const auto* bufferView = dynamic_cast<VulkanBufferView*>(resourceView))
-						{
-							resourceIndex = bufferView->GetBindlessIndex();
-						}
-
-						PE_ASSERT(resourceIndex != UINT32_MAX, "Failed to get bindless resource index");
-
-						PE_ASSERT(resourceIndex <= static_cast<uint32_t>(std::numeric_limits<int32_t>::max()),
-								  "Bindless resource index exceeds int32_t range");
-
-						bindlessIndex = static_cast<int32_t>(resourceIndex);
-					}
-
-					// always write the value, including -1 for missing resources
-					std::memcpy(reinterpret_cast<uint8_t*>(resources.data) + member.offset, &bindlessIndex,
-								sizeof(bindlessIndex));
-				}
-			}
+			std::memcpy(pushData.data() + member.offset, &bindlessIndex, sizeof(bindlessIndex));
 		}
+
+		const VkPushDataInfoEXT pushInfo{
+			.sType = VK_STRUCTURE_TYPE_PUSH_DATA_INFO_EXT,
+			.pNext = nullptr,
+			.offset = block.offset,
+			.data =
+				{
+					.address = pushData.data(),
+					.size = static_cast<size_t>(block.size),
+				},
+		};
+
+		vkCmdPushDataEXT(m_commandBuffer, &pushInfo);
 	}
-
-	const uint32_t dynamicOffset = resourcesAllocated ? static_cast<uint32_t>(resources.offset) : 0u;
-
-	vkCmdBindDescriptorSets(m_commandBuffer, bindPoint, pipelineLayout, 0, 1, &bindlessSet, 1, &dynamicOffset);
 }
 
 void VulkanRenderCommandList::SetupDrawOrDispatch(PipelineStateType type)
@@ -859,7 +860,7 @@ void VulkanRenderCommandList::SetupDrawOrDispatch(PipelineStateType type)
 		vkCmdBindPipeline(m_commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
 	}
 
-	BindDescriptorSets(type);
+	BindDescriptorHeapsAndConstants(type);
 }
 
 void VulkanRenderCommandList::BeginDynamicRendering()
