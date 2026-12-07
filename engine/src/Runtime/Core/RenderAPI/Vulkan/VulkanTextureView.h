@@ -1,8 +1,6 @@
 #pragma once
 
-#include <imgui_impl_vulkan.h>
-#include <vulkan/vulkan_core.h>
-
+#include "imgui_impl_vulkan.h"
 #include "Prism/Render/TextureView.h"
 #include "VulkanTexture.h"
 

@@ -1,7 +1,6 @@
 #include "VulkanRenderCommandList.h"
 
-#include <vulkan/vulkan_core.h>
-
+#include <volk.h>
 #include "VulkanBindlessManager.h"
 #include "VulkanBuffer.h"
 #include "VulkanBufferView.h"
@@ -10,33 +9,11 @@
 #include "VulkanTextureView.h"
 #include "VulkanTypeConversions.h"
 
-// TODO
-// use volk library
-namespace
-{
-PFN_vkCmdBeginDebugUtilsLabelEXT vkCmdBeginDebugUtilsLabelEXTFunction = nullptr;
-PFN_vkCmdEndDebugUtilsLabelEXT vkCmdEndDebugUtilsLabelEXTFunction = nullptr;
-PFN_vkCmdInsertDebugUtilsLabelEXT vkCmdInsertDebugUtilsLabelEXTFunction = nullptr;
-PFN_vkCmdPushDataEXT vkCmdPushDataEXTFunction = nullptr;
-} // namespace
-
 namespace Prism::Render::Vulkan
 {
 VulkanRenderCommandList::VulkanRenderCommandList()
 {
 	const auto& device = VulkanRenderDevice::Get();
-
-	vkCmdBeginDebugUtilsLabelEXTFunction = reinterpret_cast<PFN_vkCmdBeginDebugUtilsLabelEXT>(
-		vkGetDeviceProcAddr(device.GetDevice(), "vkCmdBeginDebugUtilsLabelEXT"));
-
-	vkCmdEndDebugUtilsLabelEXTFunction =
-		reinterpret_cast<PFN_vkCmdEndDebugUtilsLabelEXT>(vkGetDeviceProcAddr(device.GetDevice(), "vkCmdEndDebugUtilsLabelEXT"));
-
-	vkCmdInsertDebugUtilsLabelEXTFunction = reinterpret_cast<PFN_vkCmdInsertDebugUtilsLabelEXT>(
-		vkGetDeviceProcAddr(device.GetDevice(), "vkCmdInsertDebugUtilsLabelEXT"));
-
-	vkCmdPushDataEXTFunction =
-		reinterpret_cast<PFN_vkCmdPushDataEXT>(vkGetDeviceProcAddr(device.GetDevice(), "vkCmdPushDataEXT"));
 
 	uint32_t queueFamily = 0;
 
@@ -764,10 +741,7 @@ void VulkanRenderCommandList::SetMarker(glm::float3 color, std::wstring string)
 		.color = {color.r, color.g, color.b, 1.0f},
 	};
 
-	if (vkCmdInsertDebugUtilsLabelEXTFunction)
-	{
-		vkCmdInsertDebugUtilsLabelEXTFunction(m_commandBuffer, &labelInfo);
-	}
+	vkCmdInsertDebugUtilsLabelEXT(m_commandBuffer, &labelInfo);
 }
 
 void VulkanRenderCommandList::BeginEvent(glm::float3 color, std::wstring string)
@@ -780,19 +754,10 @@ void VulkanRenderCommandList::BeginEvent(glm::float3 color, std::wstring string)
 		.color = {color.r, color.g, color.b, 1.0f},
 	};
 
-	if (vkCmdBeginDebugUtilsLabelEXTFunction)
-	{
-		vkCmdBeginDebugUtilsLabelEXTFunction(m_commandBuffer, &labelInfo);
-	}
+	vkCmdBeginDebugUtilsLabelEXT(m_commandBuffer, &labelInfo);
 }
 
-void VulkanRenderCommandList::EndEvent()
-{
-	if (vkCmdEndDebugUtilsLabelEXTFunction)
-	{
-		vkCmdEndDebugUtilsLabelEXTFunction(m_commandBuffer);
-	}
-}
+void VulkanRenderCommandList::EndEvent() { vkCmdEndDebugUtilsLabelEXT(m_commandBuffer); }
 
 void VulkanRenderCommandList::KeepAlive(const Ref<Buffer>& buffer) { m_pendingStagingBuffers.push_back(buffer); }
 
@@ -868,7 +833,7 @@ void VulkanRenderCommandList::BindDescriptorHeapsAndConstants(const PipelineStat
 				},
 		};
 
-		vkCmdPushDataEXTFunction(m_commandBuffer, &pushInfo);
+		vkCmdPushDataEXT(m_commandBuffer, &pushInfo);
 	}
 }
 

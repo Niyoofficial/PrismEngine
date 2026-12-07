@@ -1,8 +1,7 @@
 #pragma once
 
+#include <volk.h>
 #include <vk_mem_alloc.h>
-#include <vulkan/vulkan_core.h>
-
 #include "Prism/Render/RenderDevice.h"
 #include "VulkanBindlessManager.h"
 #include "VulkanDynamicBufferAllocator.h"

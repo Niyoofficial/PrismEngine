@@ -145,13 +145,18 @@ if (PE_RENDER_BACKEND_D3D12)
 endif ()
 
 if (PE_RENDER_BACKEND_VULKAN)
-	target_compile_definitions(${PROJECT_NAME} PUBLIC "PE_SUPPORT_VULKAN=1")
+	target_compile_definitions(${PROJECT_NAME}
+			PUBLIC "PE_SUPPORT_VULKAN=1"
+			PUBLIC "VK_NO_PROTOTYPES=1"
+			PUBLIC "VMA_STATIC_VULKAN_FUNCTIONS=0"
+			PUBLIC "VMA_DYNAMIC_VULKAN_FUNCTIONS=0"
+	)
 
 	file(GLOB_RECURSE VULKAN_SOURCES "RenderAPI/Vulkan/*")
 	target_sources(${PROJECT_NAME} PRIVATE ${VULKAN_SOURCES})
 
-	find_package(Vulkan REQUIRED)
-	target_link_libraries(${PROJECT_NAME} PRIVATE Vulkan::Vulkan)
+	find_package(volk CONFIG REQUIRED)
+	target_link_libraries(${PROJECT_NAME} PRIVATE volk::volk)
 
 	find_package(VulkanMemoryAllocator CONFIG REQUIRED)
 	target_link_libraries(${PROJECT_NAME} PRIVATE GPUOpen::VulkanMemoryAllocator)

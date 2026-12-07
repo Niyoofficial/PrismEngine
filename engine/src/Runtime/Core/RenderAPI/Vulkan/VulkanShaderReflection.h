@@ -2,7 +2,7 @@
 
 #define SPIRV_REFLECT_USE_SYSTEM_SPIRV_H
 #include <spirv_reflect.h>
-#include <vulkan/vulkan_core.h>
+#include <volk.h>
 #include "Prism/Render/Shader.h"
 
 namespace Prism::Render

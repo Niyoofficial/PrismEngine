@@ -1,7 +1,7 @@
 #pragma once
 
 #include <vector>
-#include <vulkan/vulkan_core.h>
+#include <volk.h>
 #include "Prism/Render/PipelineState.h"
 #include "Prism/Render/VertexBufferCache.h"
 

@@ -2,7 +2,7 @@
 
 #include <map>
 #include <tuple>
-#include <vulkan/vulkan_core.h>
+#include <volk.h>
 #include "Prism/Render/RenderCommandList.h"
 #include "Prism/Render/RenderResourceView.h"
 #include "VulkanDynamicBufferAllocator.h"

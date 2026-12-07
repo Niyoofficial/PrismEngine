@@ -39,6 +39,10 @@
 		},
 		"vulkan-memory-allocator",
 		{
+			"name": "volk",
+			"version>=": "1.4.363.0"
+		},
+		{
 			"name": "spirv-reflect",
 			"version>=": "1.4.363.0"
 		},

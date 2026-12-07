@@ -6,16 +6,6 @@
 #include "VulkanRenderDevice.h"
 #include "VulkanUtils.h"
 
-// TODO
-// use volk library
-namespace
-{
-PFN_vkWriteResourceDescriptorsEXT vkWriteResourceDescriptorsEXTFunction = nullptr;
-PFN_vkWriteSamplerDescriptorsEXT vkWriteSamplerDescriptorsEXTFunction = nullptr;
-PFN_vkCmdBindResourceHeapEXT vkCmdBindResourceHeapEXTFunction = nullptr;
-PFN_vkCmdBindSamplerHeapEXT vkCmdBindSamplerHeapEXTFunction = nullptr;
-} // namespace
-
 namespace Prism::Render::Vulkan
 {
 VulkanBindlessManager::VulkanBindlessManager()
@@ -24,22 +14,6 @@ VulkanBindlessManager::VulkanBindlessManager()
 
 	const VkDevice device = renderDevice.GetDevice();
 	const VkPhysicalDevice physicalDevice = renderDevice.GetPhysicalDevice();
-
-	vkWriteResourceDescriptorsEXTFunction =
-		reinterpret_cast<PFN_vkWriteResourceDescriptorsEXT>(vkGetDeviceProcAddr(device, "vkWriteResourceDescriptorsEXT"));
-	PE_ASSERT(vkWriteResourceDescriptorsEXTFunction != nullptr);
-
-	vkWriteSamplerDescriptorsEXTFunction =
-		reinterpret_cast<PFN_vkWriteSamplerDescriptorsEXT>(vkGetDeviceProcAddr(device, "vkWriteSamplerDescriptorsEXT"));
-	PE_ASSERT(vkWriteSamplerDescriptorsEXTFunction != nullptr);
-
-	vkCmdBindResourceHeapEXTFunction =
-		reinterpret_cast<PFN_vkCmdBindResourceHeapEXT>(vkGetDeviceProcAddr(device, "vkCmdBindResourceHeapEXT"));
-	PE_ASSERT(vkCmdBindResourceHeapEXTFunction != nullptr);
-
-	vkCmdBindSamplerHeapEXTFunction =
-		reinterpret_cast<PFN_vkCmdBindSamplerHeapEXT>(vkGetDeviceProcAddr(device, "vkCmdBindSamplerHeapEXT"));
-	PE_ASSERT(vkCmdBindSamplerHeapEXTFunction != nullptr);
 
 	VkPhysicalDeviceDescriptorHeapPropertiesEXT heapProperties{
 		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_HEAP_PROPERTIES_EXT,
@@ -185,7 +159,7 @@ void VulkanBindlessManager::WriteSampledImage(VkDevice device, uint32_t index, c
 	const VkHostAddressRangeEXT descriptorRange = MakeHostRange(
 		m_resourceHeap.GetMapped(), static_cast<VkDeviceSize>(index) * m_resourceDescriptorSize, m_resourceDescriptorSize);
 
-	const VkResult result = vkWriteResourceDescriptorsEXTFunction(device, 1, &resourceInfo, &descriptorRange);
+	const VkResult result = vkWriteResourceDescriptorsEXT(device, 1, &resourceInfo, &descriptorRange);
 
 	PE_ASSERT(result == VK_SUCCESS, "Failed to write sampled image descriptor");
 }
@@ -213,7 +187,7 @@ void VulkanBindlessManager::WriteStorageImage(VkDevice device, uint32_t index, c
 	const VkHostAddressRangeEXT descriptorRange = MakeHostRange(
 		m_resourceHeap.GetMapped(), static_cast<VkDeviceSize>(index) * m_resourceDescriptorSize, m_resourceDescriptorSize);
 
-	const VkResult result = vkWriteResourceDescriptorsEXTFunction(device, 1, &resourceInfo, &descriptorRange);
+	const VkResult result = vkWriteResourceDescriptorsEXT(device, 1, &resourceInfo, &descriptorRange);
 
 	PE_ASSERT(result == VK_SUCCESS, "Failed to write storage image descriptor");
 }
@@ -241,7 +215,7 @@ void VulkanBindlessManager::WriteUniformBuffer(VkDevice device, uint32_t index, 
 	const VkHostAddressRangeEXT descriptorRange = MakeHostRange(
 		m_resourceHeap.GetMapped(), static_cast<VkDeviceSize>(index) * m_resourceDescriptorSize, m_resourceDescriptorSize);
 
-	const VkResult result = vkWriteResourceDescriptorsEXTFunction(device, 1, &resourceInfo, &descriptorRange);
+	const VkResult result = vkWriteResourceDescriptorsEXT(device, 1, &resourceInfo, &descriptorRange);
 
 	PE_ASSERT(result == VK_SUCCESS, "Failed to write uniform buffer descriptor");
 }
@@ -269,7 +243,7 @@ void VulkanBindlessManager::WriteStorageBuffer(VkDevice device, uint32_t index, 
 	const VkHostAddressRangeEXT descriptorRange = MakeHostRange(
 		m_resourceHeap.GetMapped(), static_cast<VkDeviceSize>(index) * m_resourceDescriptorSize, m_resourceDescriptorSize);
 
-	const VkResult result = vkWriteResourceDescriptorsEXTFunction(device, 1, &resourceInfo, &descriptorRange);
+	const VkResult result = vkWriteResourceDescriptorsEXT(device, 1, &resourceInfo, &descriptorRange);
 
 	PE_ASSERT(result == VK_SUCCESS, "Failed to write storage buffer descriptor");
 }
@@ -281,7 +255,7 @@ void VulkanBindlessManager::WriteSampler(const VkDevice device, const uint32_t i
 	const VkHostAddressRangeEXT descriptorRange = MakeHostRange(
 		m_samplerHeap.GetMapped(), static_cast<VkDeviceSize>(index) * m_samplerDescriptorSize, m_samplerDescriptorSize);
 
-	const VkResult result = vkWriteSamplerDescriptorsEXTFunction(device, 1, &samplerInfo, &descriptorRange);
+	const VkResult result = vkWriteSamplerDescriptorsEXT(device, 1, &samplerInfo, &descriptorRange);
 
 	PE_ASSERT(result == VK_SUCCESS, "Failed to write sampler descriptor");
 }
@@ -293,8 +267,8 @@ void VulkanBindlessManager::BindHeaps(VkCommandBuffer commandBuffer) const
 	const VkBindHeapInfoEXT resourceHeapInfo = m_resourceHeap.GetBindHeapInfo();
 	const VkBindHeapInfoEXT samplerHeapInfo = m_samplerHeap.GetBindHeapInfo();
 
-	vkCmdBindResourceHeapEXTFunction(commandBuffer, &resourceHeapInfo);
-	vkCmdBindSamplerHeapEXTFunction(commandBuffer, &samplerHeapInfo);
+	vkCmdBindResourceHeapEXT(commandBuffer, &resourceHeapInfo);
+	vkCmdBindSamplerHeapEXT(commandBuffer, &samplerHeapInfo);
 }
 
 VkDeviceAddress VulkanBindlessManager::GetResourceDescriptorAddress(const uint32_t index) const

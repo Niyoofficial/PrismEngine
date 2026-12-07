@@ -1,7 +1,5 @@
 #pragma once
 
-#include <vulkan/vulkan_core.h>
-
 #include "Prism/Render/BufferView.h"
 #include "VulkanDynamicBufferAllocator.h"
 

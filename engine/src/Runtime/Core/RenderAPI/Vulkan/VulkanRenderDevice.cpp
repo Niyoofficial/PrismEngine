@@ -1,5 +1,6 @@
 #include "VulkanRenderDevice.h"
 
+#include <volk.h>
 #include <SDL3/SDL_vulkan.h>
 #include <imgui_impl_sdl3.h>
 #include <iostream>
@@ -45,13 +46,6 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL DebugCallback(VkDebugUtilsMessageSeverityF
 	return VK_FALSE;
 }
 
-// TODO
-// move it to some separated DebugLayer
-namespace
-{
-PFN_vkSetDebugUtilsObjectNameEXT vkSetDebugUtilsObjectNameEXTFunction = nullptr;
-}
-
 namespace Prism::Render::Vulkan
 {
 VulkanRenderDevice& VulkanRenderDevice::Get() { return dynamic_cast<VulkanRenderDevice&>(RenderDevice::Get()); }
@@ -72,14 +66,6 @@ VulkanRenderDevice::VulkanRenderDevice(const RenderDeviceParams& params) : Rende
 	PickPhysicalDevice();
 
 	CreateLogicalDevice();
-
-#if PE_BUILD_DEBUG
-	if (params.enableDebugLayer)
-	{
-		vkSetDebugUtilsObjectNameEXTFunction =
-			reinterpret_cast<PFN_vkSetDebugUtilsObjectNameEXT>(vkGetDeviceProcAddr(m_device, "vkSetDebugUtilsObjectNameEXT"));
-	}
-#endif
 
 	CreateAllocator();
 
@@ -116,13 +102,7 @@ VulkanRenderDevice::~VulkanRenderDevice()
 
 	if (m_debugMessenger)
 	{
-		const auto vkDestroyDebugUtilsMessengerEXTFunction = reinterpret_cast<PFN_vkDestroyDebugUtilsMessengerEXT>(
-			vkGetInstanceProcAddr(m_instance, "vkDestroyDebugUtilsMessengerEXT"));
-
-		if (vkDestroyDebugUtilsMessengerEXTFunction)
-		{
-			vkDestroyDebugUtilsMessengerEXTFunction(m_instance, m_debugMessenger, nullptr);
-		}
+		vkDestroyDebugUtilsMessengerEXT(m_instance, m_debugMessenger, nullptr);
 
 		m_debugMessenger = VK_NULL_HANDLE;
 	}
@@ -303,7 +283,7 @@ void VulkanRenderDevice::ReleaseStaleResources()
 void VulkanRenderDevice::SetDebugName(VkObjectType objectType, const uint64_t objectHandle, const std::string& name) const
 {
 #if PE_BUILD_DEBUG
-	if (!vkSetDebugUtilsObjectNameEXTFunction || objectHandle == 0 || name.empty())
+	if (objectHandle == 0 || name.empty())
 	{
 		return;
 	}
@@ -315,7 +295,7 @@ void VulkanRenderDevice::SetDebugName(VkObjectType objectType, const uint64_t ob
 		.pObjectName = name.c_str(),
 	};
 
-	const VkResult result = vkSetDebugUtilsObjectNameEXTFunction(m_device, &nameInfo);
+	const VkResult result = vkSetDebugUtilsObjectNameEXT(m_device, &nameInfo);
 
 	PE_ASSERT(result == VK_SUCCESS);
 #endif
@@ -378,6 +358,11 @@ void VulkanRenderDevice::CreateVulkanInstance(const RenderDeviceParams& params)
 		std::cerr << "SDL_Vulkan_LoadLibrary failed: " << SDL_GetError() << std::endl;
 	}
 
+	const auto vkGetInstanceProcAddr = reinterpret_cast<PFN_vkGetInstanceProcAddr>(SDL_Vulkan_GetVkGetInstanceProcAddr());
+	//volkInitializeCustom(vkGetInstanceProcAddr);
+
+	PE_ASSERT(volkInitialize() == VK_SUCCESS, "Failed to initialize volk");
+
 	VkApplicationInfo applicationInfo{
 		.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
 		.pApplicationName = applicationName.data(),
@@ -412,6 +397,8 @@ void VulkanRenderDevice::CreateVulkanInstance(const RenderDeviceParams& params)
 	};
 
 	PE_ASSERT(vkCreateInstance(&createInfo, nullptr, &m_instance) == VK_SUCCESS);
+
+	volkLoadInstance(m_instance);
 }
 
 void VulkanRenderDevice::CreateDebugMessenger()
@@ -425,12 +412,7 @@ void VulkanRenderDevice::CreateDebugMessenger()
 		.pUserData = nullptr,
 	};
 
-	const auto vkCreateDebugUtilsMessengerEXTFunction =
-		reinterpret_cast<PFN_vkCreateDebugUtilsMessengerEXT>(vkGetInstanceProcAddr(m_instance, "vkCreateDebugUtilsMessengerEXT"));
-
-	PE_ASSERT(vkCreateDebugUtilsMessengerEXTFunction);
-
-	PE_ASSERT(vkCreateDebugUtilsMessengerEXTFunction(m_instance, &debugCreateInfo, nullptr, &m_debugMessenger) == VK_SUCCESS);
+	PE_ASSERT(vkCreateDebugUtilsMessengerEXT(m_instance, &debugCreateInfo, nullptr, &m_debugMessenger) == VK_SUCCESS);
 }
 
 bool VulkanRenderDevice::AreValidationLayerSupported() const
@@ -662,6 +644,8 @@ void VulkanRenderDevice::CreateLogicalDevice()
 
 	PE_ASSERT(vkCreateDevice(m_physicalDevice, &createInfo, nullptr, &m_device) == VK_SUCCESS);
 
+	volkLoadDevice(m_device);
+
 	VkQueue graphicsQueue{};
 	vkGetDeviceQueue(m_device, m_graphicsQueueFamilyIndex, 0, &graphicsQueue);
 
@@ -670,13 +654,19 @@ void VulkanRenderDevice::CreateLogicalDevice()
 
 void VulkanRenderDevice::CreateAllocator()
 {
-	const VmaAllocatorCreateInfo allocatorInfo{
+	VmaAllocatorCreateInfo allocatorInfo{
 		.flags = VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT,
 		.physicalDevice = m_physicalDevice,
 		.device = m_device,
 		.instance = m_instance,
 		.vulkanApiVersion = applicationVulkanApiVersion,
 	};
+
+	VmaVulkanFunctions vmaFunctions{};
+	const VkResult importResult = vmaImportVulkanFunctionsFromVolk(&allocatorInfo, &vmaFunctions);
+	PE_ASSERT(importResult == VK_SUCCESS);
+
+	allocatorInfo.pVulkanFunctions = &vmaFunctions;
 
 	PE_ASSERT(vmaCreateAllocator(&allocatorInfo, &m_allocator) == VK_SUCCESS);
 }

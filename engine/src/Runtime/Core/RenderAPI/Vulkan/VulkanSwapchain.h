@@ -1,7 +1,6 @@
 #pragma once
 
 #include <vector>
-#include <vulkan/vulkan_core.h>
 #include "Prism/Render/RenderConstants.h"
 #include "Prism/Render/Swapchain.h"
 #include "VulkanTexture.h"

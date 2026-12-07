@@ -2,7 +2,6 @@
 
 #include <mutex>
 #include <vector>
-#include <vulkan/vulkan_core.h>
 #include "VulkanDescriptorHeap.h"
 
 namespace Prism::Render::Vulkan
