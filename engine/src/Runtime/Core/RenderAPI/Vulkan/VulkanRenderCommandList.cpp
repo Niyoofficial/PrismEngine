@@ -262,19 +262,20 @@ void VulkanRenderCommandList::SetBuffers(const std::vector<Ref<BufferView>>& buf
 			bindlessIndex = vulkanBufferView->BuildDynamicDescriptor(allocation);
 			PE_ASSERT(bindlessIndex < VulkanBindlessManager::MaxBindlessDescriptors,
 					  "Invalid dynamic buffer bindless index for {}", WStringToString(paramName));
+
 			m_dynamicDescriptorCache.emplace(cacheKey, bindlessIndex);
+
+			m_dynamicBufferDescriptors.push_back({
+				.view = bufferViews[i],
+				.allocation = allocation,
+				.bindlessIndex = bindlessIndex,
+			});
 		}
 
 		dynamicBuffers[i] = {
 			.allocation = allocation,
 			.bindlessIndex = bindlessIndex,
 		};
-
-		m_dynamicBufferDescriptors.push_back({
-			.view = bufferViews[i],
-			.allocation = allocation,
-			.bindlessIndex = bindlessIndex,
-		});
 	}
 
 	m_boundDynamicBuffers[paramName] = std::move(dynamicBuffers);
