@@ -1,10 +1,8 @@
 ﻿#pragma once
 
 #include "RenderAPI/D3D12/D3D12Base.h"
-
 #include "Prism/Render/Shader.h"
-
-#include "dxcapi.h"
+#include <dxc/dxcapi.h>
 #include <d3d12shader.h>
 
 #include "Prism/Render/ShaderCompiler.h"
