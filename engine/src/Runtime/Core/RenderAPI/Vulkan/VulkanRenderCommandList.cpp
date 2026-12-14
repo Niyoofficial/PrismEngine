@@ -9,6 +9,42 @@
 #include "VulkanTextureView.h"
 #include "VulkanTypeConversions.h"
 
+void MergeResourceIndexBlocks(std::vector<Prism::Render::ShaderResourceIndexLayout>& result,
+							  const std::vector<Prism::Render::ShaderResourceIndexLayout>& blocks)
+{
+	for (const auto& block : blocks)
+	{
+		auto it = std::ranges::find_if(result, [&block](const Prism::Render::ShaderResourceIndexLayout& existing)
+									   { return existing.byteOffset == block.byteOffset && existing.byteSize == block.byteSize; });
+
+		if (it == result.end())
+		{
+			result.push_back({
+				.byteOffset = block.byteOffset,
+				.byteSize = block.byteSize,
+			});
+
+			it = std::prev(result.end());
+		}
+
+		for (const auto& member : block.members)
+		{
+			const auto memberIt = std::ranges::find_if(it->members, [&member](const Prism::Render::ShaderResourceIndex& existing)
+													   { return existing.byteOffset == member.byteOffset; });
+
+			if (memberIt != it->members.end())
+			{
+				PE_ASSERT(memberIt->name == member.name, "Incompatible push constant layout at offset {}",
+						  member.byteOffset);
+
+				continue;
+			}
+
+			it->members.push_back(member);
+		}
+	}
+}
+
 namespace Prism::Render::Vulkan
 {
 VulkanRenderCommandList::VulkanRenderCommandList()
@@ -103,28 +139,34 @@ void VulkanRenderCommandList::Dispatch(const glm::int3 threadGroupCount)
 
 void VulkanRenderCommandList::SetPSO(const GraphicsPipelineStateDesc& desc)
 {
+	if (m_currentGraphicsPSO == desc)
+		return;
+
 	m_currentGraphicsPSO = desc;
+	m_currentGraphicsPushConstantBlocks.clear();
 
 	auto* compiler = VulkanRenderDevice::Get().GetVulkanShaderCompiler();
 
 	const auto& vs = compiler->GetOrCreateShader(desc.vs);
 	const auto& ps = compiler->GetOrCreateShader(desc.ps);
 
-	const std::vector reflections = {&vs.reflection, &ps.reflection};
-
-	m_currentGraphicsPushConstantBlocks = VulkanShaderReflection::BuildPushConstantLayout(reflections);
+	MergeResourceIndexBlocks(m_currentGraphicsPushConstantBlocks, vs.resourceIndexBlocks);
+	MergeResourceIndexBlocks(m_currentGraphicsPushConstantBlocks, ps.resourceIndexBlocks);
 }
 
 void VulkanRenderCommandList::SetPSO(const ComputePipelineStateDesc& desc)
 {
+	if (m_currentComputePSO == desc)
+		return;
+
 	m_currentComputePSO = desc;
+	m_currentComputePushConstantBlocks.clear();
+
 	auto* compiler = VulkanRenderDevice::Get().GetVulkanShaderCompiler();
 
 	const auto& cs = compiler->GetOrCreateShader(desc.cs);
 
-	const std::vector reflections = {&cs.reflection};
-
-	m_currentComputePushConstantBlocks = VulkanShaderReflection::BuildPushConstantLayout(reflections);
+	MergeResourceIndexBlocks(m_currentComputePushConstantBlocks, cs.resourceIndexBlocks);
 }
 
 void VulkanRenderCommandList::SetStencilRef(const uint32_t ref)
@@ -782,7 +824,7 @@ void VulkanRenderCommandList::BindDescriptorHeapsAndConstants(const PipelineStat
 
 	for (const auto& block : pushConstantBlocks)
 	{
-		std::vector<uint8_t> pushData(block.size, 0xFF);
+		std::vector<uint8_t> pushData(block.byteSize, 0xFF);
 
 		for (const auto& member : block.members)
 		{
@@ -815,22 +857,19 @@ void VulkanRenderCommandList::BindDescriptorHeapsAndConstants(const PipelineStat
 				}
 			}
 
-			PE_ASSERT(member.size >= sizeof(bindlessIndex), "Push constant member is too small: {}",
-					  WStringToString(member.name));
+			PE_ASSERT(member.byteOffset + sizeof(bindlessIndex) <= block.byteSize, "Push constant member out of block bounds");
 
-			PE_ASSERT(member.offset + sizeof(bindlessIndex) <= block.size, "Push constant member out of block bounds");
-
-			std::memcpy(pushData.data() + member.offset, &bindlessIndex, sizeof(bindlessIndex));
+			std::memcpy(pushData.data() + member.byteOffset, &bindlessIndex, sizeof(bindlessIndex));
 		}
 
 		const VkPushDataInfoEXT pushInfo{
 			.sType = VK_STRUCTURE_TYPE_PUSH_DATA_INFO_EXT,
 			.pNext = nullptr,
-			.offset = block.offset,
+			.offset = block.byteOffset,
 			.data =
 				{
 					.address = pushData.data(),
-					.size = static_cast<size_t>(block.size),
+					.size = static_cast<size_t>(block.byteSize),
 				},
 		};
 

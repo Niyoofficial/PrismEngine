@@ -85,6 +85,8 @@ VulkanShaderCompiler::VulkanShaderCompiler()
 			continue;
 		}
 
+		BuildResourceIndexLayouts(output);
+
 		YAML::Node metadata = YAML::LoadFile(metaFile.generic_string());
 
 		ShaderDesc desc = {
@@ -123,6 +125,43 @@ const VulkanShaderCompilerOutput& VulkanShaderCompiler::GetOrCreateShader(const 
 			  WStringToString(desc.entryName));
 
 	return m_shaderCache.at(desc).output;
+}
+
+void VulkanShaderCompiler::BuildResourceIndexLayouts(VulkanShaderCompilerOutput& output)
+{
+	output.resourceIndexBlocks.clear();
+
+	for (uint32_t i = 0; i < output.reflection.GetPushConstantBlockCount(); ++i)
+	{
+		const auto& block = output.reflection.GetPushConstantBlock(i);
+
+		const uint32_t blockSize = block.padded_size > 0 ? block.padded_size : block.size;
+
+		if (blockSize == 0)
+			continue;
+
+		ShaderResourceIndexLayout layout{
+			.byteOffset = block.offset,
+			.byteSize = blockSize,
+		};
+
+		for (uint32_t j = 0; j < block.member_count; ++j)
+		{
+			const auto& member = block.members[j];
+
+			if (!member.name)
+				continue;
+
+			const uint32_t memberSize = member.size > 0 ? member.size : sizeof(uint32_t);
+
+			PE_ASSERT(memberSize == sizeof(uint32_t), "Resource index \"{}\" must be a 32-bit scalar", member.name);
+			PE_ASSERT(member.offset + memberSize <= blockSize, "Resource index \"{}\" is out of block bounds", member.name);
+
+			layout.members.push_back({.name = StringToWString(member.name), .byteOffset = member.offset});
+		}
+
+		output.resourceIndexBlocks.push_back(std::move(layout));
+	}
 }
 
 void VulkanShaderCompiler::CompileShader(const ShaderDesc& desc)
@@ -356,6 +395,8 @@ void VulkanShaderCompiler::CompileShader(const ShaderDesc& desc)
 
 				return;
 			}
+
+			BuildResourceIndexLayouts(output);
 
 			for (uint32_t i = 0; i < output.reflection.GetDescriptorSetCount(); i++)
 			{

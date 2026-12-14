@@ -12,6 +12,65 @@
 
 namespace Prism::Render::D3D12
 {
+constexpr const char* ResourcesCbufferName = "_ResourcesCB";
+constexpr const char* ResourcesVariableName = "Resources";
+
+// Must match the number of root 32-bit constants declared by D3D12RootSignature
+constexpr uint32_t MaxResourceIndicesBytes = 64 * sizeof(uint32_t);
+
+void CollectResourceIndices(ID3D12ShaderReflectionType* type, const uint32_t baseByteOffset,
+							ShaderResourceIndexLayout& layout)
+{
+	D3D12_SHADER_TYPE_DESC typeDesc{};
+	PE_ASSERT_HR(type->GetDesc(&typeDesc));
+
+	for (UINT i = 0; i < typeDesc.Members; ++i)
+	{
+		ID3D12ShaderReflectionType* memberType = type->GetMemberTypeByIndex(i);
+		const char* memberName = type->GetMemberTypeName(i);
+
+		if (!memberType || !memberName)
+		{
+			continue;
+		}
+
+		D3D12_SHADER_TYPE_DESC memberDesc{};
+		PE_ASSERT_HR(memberType->GetDesc(&memberDesc));
+
+		const uint32_t memberByteOffset = baseByteOffset + memberDesc.Offset;
+
+		if (memberDesc.Class == D3D_SVC_STRUCT)
+		{
+			CollectResourceIndices(memberType, memberByteOffset, layout);
+			continue;
+		}
+
+		PE_ASSERT(memberDesc.Class == D3D_SVC_SCALAR, "Resource index \"{}\" must be a scalar", memberName);
+		PE_ASSERT(memberDesc.Rows == 1 && memberDesc.Columns == 1, "Resource index \"{}\" must be a scalar", memberName);
+		PE_ASSERT(memberDesc.Elements == 0, "Arrays of resource indices are not supported: \"{}\"", memberName);
+		PE_ASSERT(memberByteOffset % sizeof(uint32_t) == 0, "Resource index \"{}\" must be 4-byte aligned", memberName);
+
+		layout.members.push_back({.name = StringToWString(memberName), .byteOffset = memberByteOffset});
+	}
+}
+
+void LogResourceIndices(const std::fs::path& filepath, const std::wstring& entryName, const ShaderResourceIndexLayout& layout)
+{
+	if (layout.IsEmpty())
+	{
+		return;
+	}
+
+	std::string members;
+
+	for (const auto& member : layout.members)
+	{
+		members += std::format("{}({}) ", WStringToString(member.name), member.byteOffset);
+	}
+
+	PE_D3D12_LOG(Trace, "Resource indices of {}({}): {}", WStringToString(filepath), WStringToString(entryName), members);
+}
+
 D3D12ShaderCompiler::D3D12ShaderCompiler()
 {
 	PE_ASSERT_HR(DxcCreateInstance(CLSID_DxcUtils, IID_PPV_ARGS(&m_dxcUtils)));
@@ -59,6 +118,8 @@ D3D12ShaderCompiler::D3D12ShaderCompiler()
 				};
 				PE_ASSERT_HR(m_dxcUtils->CreateReflection(&buffer, IID_PPV_ARGS(&output.reflection)));
 
+				output.resourceIndices = BuildResourceIndexLayout(output.reflection.Get());
+
 				YAML::Node metadata = YAML::LoadFile(metaFile.generic_string());
 
 				ShaderDesc desc = {
@@ -73,6 +134,8 @@ D3D12ShaderCompiler::D3D12ShaderCompiler()
 				if ((std::fs::exists(shaderProjectPath.c_str()) && std::fs::is_regular_file(shaderProjectPath.c_str())) ||
 					(std::fs::exists(shaderEnginePath) && std::fs::is_regular_file(shaderEnginePath)))
 				{
+					LogResourceIndices(desc.filepath, desc.entryName, output.resourceIndices);
+
 					m_shaderCache[desc] = {hash, output};
 
 					PE_D3D12_LOG(Info, "Loaded cached shader binary file {} for shader {}, Entryname: {}, Shader code hash: {}",
@@ -93,13 +156,73 @@ D3D12ShaderCompiler::D3D12ShaderCompiler()
 	}
 }
 
-D3D12ShaderCompilerOutput D3D12ShaderCompiler::GetOrCreateShader(const ShaderDesc& desc)
+const D3D12ShaderCompilerOutput& D3D12ShaderCompiler::GetOrCreateShader(const ShaderDesc& desc)
 {
 	if (!m_shaderCache.contains(desc))
 		CompileShader(desc);
 	PE_ASSERT(m_shaderCache.contains(desc), "Shader \"{}\" Entryname {} not found in cache", WStringToString(desc.filepath), WStringToString(desc.entryName));
 
 	return m_shaderCache.at(desc).output;
+}
+
+ShaderResourceIndexLayout D3D12ShaderCompiler::BuildResourceIndexLayout(ID3D12ShaderReflection* reflection)
+{
+	ShaderResourceIndexLayout layout;
+
+	if (!reflection)
+	{
+		return layout;
+	}
+
+	D3D12_SHADER_DESC shaderDesc{};
+	PE_ASSERT_HR(reflection->GetDesc(&shaderDesc));
+
+	if (shaderDesc.ConstantBuffers == 0)
+	{
+		return layout;
+	}
+
+	ID3D12ShaderReflectionConstantBuffer* cbuffer = reflection->GetConstantBufferByName(ResourcesCbufferName);
+	PE_ASSERT(cbuffer);
+
+	ID3D12ShaderReflectionVariable* resourcesVariable = cbuffer->GetVariableByName(ResourcesVariableName);
+	PE_ASSERT(resourcesVariable, "Shader must declare a variable named \"{}\" in the \"{}\" cbuffer", ResourcesVariableName, ResourcesCbufferName);
+
+	D3D12_SHADER_VARIABLE_DESC variableDesc{};
+	PE_ASSERT_HR(resourcesVariable->GetDesc(&variableDesc));
+
+	ID3D12ShaderReflectionType* resourcesType = resourcesVariable->GetType();
+	PE_ASSERT(resourcesType);
+
+	D3D12_SHADER_TYPE_DESC typeDesc{};
+	PE_ASSERT_HR(resourcesType->GetDesc(&typeDesc));
+
+	layout.byteOffset = variableDesc.StartOffset;
+	layout.byteSize = variableDesc.Size;
+
+	PE_ASSERT(typeDesc.Class == D3D_SVC_STRUCT, "Resource index \"{}\" must be a struct", variableDesc.Name);
+	CollectResourceIndices(resourcesType, 0, layout);
+
+	for (size_t i = 0; i < layout.members.size(); ++i)
+	{
+		const auto& member = layout.members[i];
+
+		PE_ASSERT(member.byteOffset % sizeof(uint32_t) == 0, "Resource index \"{}\" must be 4-byte aligned",
+				  WStringToString(member.name));
+		PE_ASSERT(member.byteOffset + sizeof(uint32_t) <= layout.byteSize, "Resource index \"{}\" is out of block bounds",
+				  WStringToString(member.name));
+
+		for (size_t j = i + 1; j < layout.members.size(); ++j)
+		{
+			PE_ASSERT(member.name != layout.members[j].name, "Duplicate resource index name: {}",
+					  WStringToString(member.name));
+		}
+	}
+
+	PE_ASSERT(layout.byteOffset + layout.byteSize <= MaxResourceIndicesBytes,
+			  "Resource indices exceed the D3D12 root constant budget");
+
+	return layout;
 }
 
 void D3D12ShaderCompiler::CompileShader(const ShaderDesc& desc)
@@ -292,6 +415,10 @@ void D3D12ShaderCompiler::CompileShader(const ShaderDesc& desc)
 				reflectionBuffer.Size = reflectionBlob->GetBufferSize();
 
 				PE_ASSERT_HR(m_dxcUtils->CreateReflection(&reflectionBuffer, IID_PPV_ARGS(&output.reflection)));
+
+				output.resourceIndices = BuildResourceIndexLayout(output.reflection.Get());
+
+				LogResourceIndices(desc.filepath, desc.entryName, output.resourceIndices);
 			}
 		}
 

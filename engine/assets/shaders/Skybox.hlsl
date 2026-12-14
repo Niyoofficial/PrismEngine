@@ -4,7 +4,7 @@
 RESOURCE_INDICES(SkyboxResources,
 	int g_sceneBuffer;
 	int g_skybox;
-)
+);
 
 struct SceneBuffer
 {
@@ -32,7 +32,7 @@ struct PixelInputCube
 
 PixelInputCube vsmain(VertexInput vin)
 {
-    SceneBuffer sceneBuffer = ResourceDescriptorHeap[Resources.g_sceneBuffer];
+    ConstantBuffer<SceneBuffer> sceneBuffer = ResourceDescriptorHeap[Resources.g_sceneBuffer];
 
 	PixelInputCube vout;
 	

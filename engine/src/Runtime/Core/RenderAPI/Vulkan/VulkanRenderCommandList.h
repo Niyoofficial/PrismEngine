@@ -9,7 +9,6 @@
 
 namespace Prism::Render::Vulkan
 {
-struct VulkanPushConstantBlock;
 class VulkanBufferView;
 
 struct PendingColorClear
@@ -114,10 +113,10 @@ private:
 	VkCommandBuffer m_commandBuffer = VK_NULL_HANDLE;
 
 	GraphicsPipelineStateDesc m_currentGraphicsPSO{};
-	std::vector<VulkanPushConstantBlock> m_currentGraphicsPushConstantBlocks;
+	std::vector<ShaderResourceIndexLayout> m_currentGraphicsPushConstantBlocks;
 
 	ComputePipelineStateDesc m_currentComputePSO{};
-	std::vector<VulkanPushConstantBlock> m_currentComputePushConstantBlocks;
+	std::vector<ShaderResourceIndexLayout> m_currentComputePushConstantBlocks;
 
 	std::vector<Ref<TextureView>> m_renderTargetViews;
 	Ref<TextureView> m_depthStencilView;

@@ -12,6 +12,8 @@ struct VulkanShaderCompilerOutput
 	std::vector<uint32_t> spirv{};
 
 	VulkanShaderReflection reflection{};
+
+	std::vector<ShaderResourceIndexLayout> resourceIndexBlocks{};
 };
 
 class VulkanShaderCompiler : public ShaderCompiler
@@ -30,6 +32,8 @@ private:
 	[[nodiscard]] std::wstring GetTargetStringForShader(ShaderType shaderType, int32_t major, int32_t minor) const;
 
 	void RemoveShaderCache(uint64_t shaderHash);
+
+	static void BuildResourceIndexLayouts(VulkanShaderCompilerOutput& output);
 
 	ComPtr<IDxcUtils> m_dxcUtils;
 	ComPtr<IDxcCompiler3> m_dxcCompiler;
