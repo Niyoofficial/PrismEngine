@@ -91,7 +91,7 @@ void Prefilter(int3 dispatchThreadID : SV_DispatchThreadID)
 	float2 texCoords = float2((float)dispatchThreadID.x / texRes.x, (float)dispatchThreadID.y / texRes.y);
 	texCoords += (1.f / texRes) * 0.5f;
 	
-	float3 color = DownsampleBox13Tap(inputTexture, g_samLinearClamp, 0, texCoords, 1.f / texRes);
+	float3 color = DownsampleBox13Tap(inputTexture, SamplerDescriptorHeap[SAMPLER_LINEAR_CLAMP], 0, texCoords, 1.f / texRes);
 	const float clampValue = 20.f;
 	color = clamp(color, float3(0.f, 0.f, 0.f), float3(clampValue, clampValue, clampValue));
 	float3 curve = float3(bloomSettings.threshold - bloomSettings.knee, bloomSettings.knee * 2.f, 0.25f / bloomSettings.knee);
@@ -112,7 +112,7 @@ void Downsample(int3 dispatchThreadID : SV_DispatchThreadID)
 	float2 texCoords = float2((float)dispatchThreadID.x / texRes.x, (float)dispatchThreadID.y / texRes.y);
 	texCoords += (1.f / texRes) * 0.5f;
 	
-	float3 color = DownsampleBox13Tap(inputTexture, g_samLinearClamp, bloomSettings.lod, texCoords, 1.f / texRes);
+	float3 color = DownsampleBox13Tap(inputTexture, SamplerDescriptorHeap[SAMPLER_LINEAR_CLAMP], bloomSettings.lod, texCoords, 1.f / texRes);
 	
 	outputTexture[dispatchThreadID.xy] = float4(color, 1.f);
 }
@@ -124,6 +124,8 @@ void Upsample(int3 dispatchThreadID : SV_DispatchThreadID)
 	Texture2D inputTexture = ResourceDescriptorHeap[Resources.g_inputTexture];
 	Texture2D accumulationTexture = ResourceDescriptorHeap[Resources.g_accumulationTexture];
 	RWTexture2D<float4> outputTexture = ResourceDescriptorHeap[Resources.g_outputTexture];
+
+	SamplerState samLinearClamp = SamplerDescriptorHeap[SAMPLER_LINEAR_CLAMP];
 	
 	float2 texRes;
 	outputTexture.GetDimensions(texRes.x, texRes.y);
@@ -133,8 +135,8 @@ void Upsample(int3 dispatchThreadID : SV_DispatchThreadID)
 	float2 accTexRes;
 	uint mipLevels;
 	inputTexture.GetDimensions(bloomSettings.lod + 1, accTexRes.x, accTexRes.y, mipLevels);
-	float3 color = UpsampleTent9Tap(accumulationTexture, g_samLinearClamp, texCoords, bloomSettings.lod + 1, 1.f / accTexRes, 1.f);
-	color += inputTexture.SampleLevel(g_samLinearClamp, texCoords, bloomSettings.lod).rgb;
+	float3 color = UpsampleTent9Tap(accumulationTexture, samLinearClamp, texCoords, bloomSettings.lod + 1, 1.f / accTexRes, 1.f);
+	color += inputTexture.SampleLevel(samLinearClamp, texCoords, bloomSettings.lod).rgb;
 	
 	outputTexture[dispatchThreadID.xy] = float4(color, 1.f);
 }

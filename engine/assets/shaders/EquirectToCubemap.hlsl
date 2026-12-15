@@ -2,14 +2,6 @@
 
 #define CUBEMAP_RESOLUTION 2048
 
-SamplerState g_samPointWrap : register(s0);
-SamplerState g_samPointClamp : register(s1);
-SamplerState g_samLinearWrap : register(s2);
-SamplerState g_samLinearClamp : register(s3);
-SamplerState g_samAnisotropicWrap : register(s4);
-SamplerState g_samAnisotropicClamp : register(s5);
-SamplerComparisonState g_samShadow : register(s6);
-
 RESOURCE_INDICES(EquirectResources,
 	int g_environment;
 	int g_skybox;
@@ -46,5 +38,7 @@ void main(int3 groupThreadID : SV_GroupThreadID,
     float theta = -asin(direction.y); // Inverted because in DirectX UV(0, 0) is in the _top_ left
     float2 uv = float2(phi / TwoPI, theta / PI) + 0.5f;
 
-    skybox[dispatchThreadID] = clamp(environment.SampleLevel(g_samLinearClamp, uv, 0), 0, 1);
+    SamplerState samLinearClamp = SamplerDescriptorHeap[SAMPLER_LINEAR_CLAMP];
+
+    skybox[dispatchThreadID] = clamp(environment.SampleLevel(samLinearClamp, uv, 0), 0, 1);
 }

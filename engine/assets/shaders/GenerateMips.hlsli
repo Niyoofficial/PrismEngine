@@ -17,15 +17,6 @@
 #define NON_POWER_OF_TWO 0
 #endif
 
-// TODO: Get rid of this
-SamplerState g_samPointWrap : register(s0);
-SamplerState g_samPointClamp : register(s1);
-SamplerState g_samLinearWrap : register(s2);
-SamplerState g_samLinearClamp : register(s3);
-SamplerState g_samAnisotropicWrap : register(s4);
-SamplerState g_samAnisotropicClamp : register(s5);
-SamplerComparisonState g_samShadow : register(s6);
-
 struct Info
 {
     uint srcMipLevel;	// Texture level of source mip
@@ -92,6 +83,8 @@ void main( uint GI : SV_GroupIndex, uint3 DTid : SV_DispatchThreadID )
     RWTexture2D<float4> outMip4 = ResourceDescriptorHeap[Resources.g_outMip4];
     Texture2D<float4> srcMip = ResourceDescriptorHeap[Resources.g_srcMip];
 
+    SamplerState samLinearClamp = SamplerDescriptorHeap[SAMPLER_LINEAR_CLAMP];
+
     // One bilinear sample is insufficient when scaling down by more than 2x.
     // You will slightly undersample in the case where the source dimension
     // is odd.  This is why it's a really good idea to only generate mips on
@@ -100,33 +93,33 @@ void main( uint GI : SV_GroupIndex, uint3 DTid : SV_DispatchThreadID )
     // have to take more source texture samples.
 #if NON_POWER_OF_TWO == 0
     float2 UV = info.texelSize * (DTid.xy + 0.5);
-    float4 Src1 = srcMip.SampleLevel(g_samLinearClamp, UV, info.srcMipLevel);
+    float4 Src1 = srcMip.SampleLevel(samLinearClamp, UV, info.srcMipLevel);
 #elif NON_POWER_OF_TWO == 1
     // > 2:1 in X dimension
     // Use 2 bilinear samples to guarantee we don't undersample when downsizing by more than 2x
     // horizontally.
     float2 UV1 = info.texelSize * (DTid.xy + float2(0.25, 0.5));
     float2 Off = info.texelSize * float2(0.5, 0.0);
-    float4 Src1 = 0.5 * (srcMip.SampleLevel(g_samLinearClamp, UV1, info.srcMipLevel) +
-        srcMip.SampleLevel(g_samLinearClamp, UV1 + Off, info.srcMipLevel));
+    float4 Src1 = 0.5 * (srcMip.SampleLevel(samLinearClamp, UV1, info.srcMipLevel) +
+        srcMip.SampleLevel(samLinearClamp, UV1 + Off, info.srcMipLevel));
 #elif NON_POWER_OF_TWO == 2
     // > 2:1 in Y dimension
     // Use 2 bilinear samples to guarantee we don't undersample when downsizing by more than 2x
     // vertically.
     float2 UV1 = info.texelSize * (DTid.xy + float2(0.5, 0.25));
     float2 Off = info.texelSize * float2(0.0, 0.5);
-    float4 Src1 = 0.5 * (srcMip.SampleLevel(g_samLinearClamp, UV1, info.srcMipLevel) +
-        srcMip.SampleLevel(g_samLinearClamp, UV1 + Off, info.srcMipLevel));
+    float4 Src1 = 0.5 * (srcMip.SampleLevel(samLinearClamp, UV1, info.srcMipLevel) +
+        srcMip.SampleLevel(samLinearClamp, UV1 + Off, info.srcMipLevel));
 #elif NON_POWER_OF_TWO == 3
     // > 2:1 in in both dimensions
     // Use 4 bilinear samples to guarantee we don't undersample when downsizing by more than 2x
     // in both directions.
     float2 UV1 = info.texelSize * (DTid.xy + float2(0.25, 0.25));
     float2 O = info.texelSize * 0.5;
-    float4 Src1 = srcMip.SampleLevel(g_samLinearClamp, UV1, info.srcMipLevel);
-    Src1 += srcMip.SampleLevel(g_samLinearClamp, UV1 + float2(O.x, 0.0), info.srcMipLevel);
-    Src1 += srcMip.SampleLevel(g_samLinearClamp, UV1 + float2(0.0, O.y), info.srcMipLevel);
-    Src1 += srcMip.SampleLevel(g_samLinearClamp, UV1 + float2(O.x, O.y), info.srcMipLevel);
+    float4 Src1 = srcMip.SampleLevel(samLinearClamp, UV1, info.srcMipLevel);
+    Src1 += srcMip.SampleLevel(samLinearClamp, UV1 + float2(O.x, 0.0), info.srcMipLevel);
+    Src1 += srcMip.SampleLevel(samLinearClamp, UV1 + float2(0.0, O.y), info.srcMipLevel);
+    Src1 += srcMip.SampleLevel(samLinearClamp, UV1 + float2(O.x, O.y), info.srcMipLevel);
     Src1 *= 0.25;
 #endif
 

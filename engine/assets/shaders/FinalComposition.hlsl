@@ -57,10 +57,12 @@ float4 psmain(FullscreenVertexOut pin) : SV_Target
 {
 	Texture2D sceneColorTexture = ResourceDescriptorHeap[Resources.g_sceneColorTexture];
 	Texture2D bloomTexture = ResourceDescriptorHeap[Resources.g_bloomTexture];
+
+	SamplerState samLinearClamp = SamplerDescriptorHeap[SAMPLER_LINEAR_CLAMP];
 	
-	float3 bloom = bloomTexture.SampleLevel(g_samLinearClamp, pin.texCoords, 0).rgb;
+	float3 bloom = bloomTexture.SampleLevel(samLinearClamp, pin.texCoords, 0).rgb;
 	
-	float3 color = sceneColorTexture.SampleLevel(g_samLinearClamp, pin.texCoords, 0).rgb;
+	float3 color = sceneColorTexture.SampleLevel(samLinearClamp, pin.texCoords, 0).rgb;
 	color += bloom;
 
 	// Selection outline

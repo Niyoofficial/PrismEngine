@@ -75,6 +75,8 @@ PixelOutput psmain(PixelInput pin)
 {
 	ConstantBuffer<PrimitiveBuffer> primitiveBuffer = ResourceDescriptorHeap[Resources.g_primitiveBuffer];
 
+	SamplerState samLinearWrap = SamplerDescriptorHeap[SAMPLER_LINEAR_WRAP];
+
 	float3 normal = normalize(pin.normalWorld);
 	float3 tangent = normalize(pin.tangentWorld);
 	float3 bitangent = normalize(pin.bitangentWorld);
@@ -87,8 +89,8 @@ PixelOutput psmain(PixelInput pin)
 	if (Resources.g_albedoTexture != -1)
 	{
 		Texture2D albedoTexture = ResourceDescriptorHeap[Resources.g_albedoTexture];
-		albedo *= albedoTexture.Sample(g_samLinearWrap, pin.texCoords).rgb;
-		alpha = albedoTexture.Sample(g_samLinearWrap, pin.texCoords).a;
+		albedo *= albedoTexture.Sample(samLinearWrap, pin.texCoords).rgb;
+		alpha = albedoTexture.Sample(samLinearWrap, pin.texCoords).a;
 	}
 	
 	//clip(alpha - 0.1f);
@@ -96,27 +98,27 @@ PixelOutput psmain(PixelInput pin)
 	if (Resources.g_metallicTexture != -1)
 	{
 		Texture2D metallicTexture = ResourceDescriptorHeap[Resources.g_metallicTexture];
-		metallic *= metallicTexture.Sample(g_samLinearWrap, pin.texCoords).b;
+		metallic *= metallicTexture.Sample(samLinearWrap, pin.texCoords).b;
 	}
 	if (Resources.g_roughnessTexture != -1)
 	{
 		Texture2D roughnessTexture = ResourceDescriptorHeap[Resources.g_roughnessTexture];
-		roughness *= roughnessTexture.Sample(g_samLinearWrap, pin.texCoords).g;
+		roughness *= roughnessTexture.Sample(samLinearWrap, pin.texCoords).g;
 	}
 	if (Resources.g_aoTexture != -1)
 	{
 		Texture2D aoTexture = ResourceDescriptorHeap[Resources.g_aoTexture];
-		ao *= aoTexture.Sample(g_samLinearWrap, pin.texCoords).r;
+		ao *= aoTexture.Sample(samLinearWrap, pin.texCoords).r;
 	}
 	if (Resources.g_normalTexture != -1)
 	{
 		Texture2D normalTexture = ResourceDescriptorHeap[Resources.g_normalTexture];
-		normal = NormalSampleToWorldSpace(normalTexture.Sample(g_samLinearWrap, pin.texCoords).rgb, primitiveBuffer.normalMatrix, normal, tangent, bitangent);
+		normal = NormalSampleToWorldSpace(normalTexture.Sample(samLinearWrap, pin.texCoords).rgb, primitiveBuffer.normalMatrix, normal, tangent, bitangent);
 	}
     if (Resources.g_emissiveTexture != -1)
     {
         Texture2D emissiveTexture = ResourceDescriptorHeap[Resources.g_normalTexture];
-        //albedo = NormalSampleToWorldSpace(emissiveTexture.Sample(g_samLinearWrap, pin.texCoords).rgb, primitiveBuffer.normalMatrix, normal, tangent, bitangent);
+        //albedo = NormalSampleToWorldSpace(emissiveTexture.Sample(SamplerDescriptorHeap[SAMPLER_LINEAR_WRAP], pin.texCoords).rgb, primitiveBuffer.normalMatrix, normal, tangent, bitangent);
     }
 
 	PixelOutput pout;

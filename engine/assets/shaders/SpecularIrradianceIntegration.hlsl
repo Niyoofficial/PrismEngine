@@ -46,6 +46,8 @@ void main(int3 groupID : SV_GroupID,
 	TextureCube skybox = ResourceDescriptorHeap[Resources.g_skybox];
 	RWTexture2DArray<float4> outputTexture = ResourceDescriptorHeap[Resources.g_outputTexture];
 	ConstantBuffer<PrefilterData> prefilterData = ResourceDescriptorHeap[Resources.g_prefilterData];
+
+	SamplerState samLinearClamp = SamplerDescriptorHeap[SAMPLER_LINEAR_CLAMP];
 	
 	float3 normal = GetSamplingVector(dispatchThreadID, prefilterData.mipResolution);
 	float3 toCamera = normal;
@@ -75,7 +77,7 @@ void main(int3 groupID : SV_GroupID,
 			const float MIP_BIAS = 1.f;
 			float mipLevel = max(0.5f * log2(omegaS / omegaP) + MIP_BIAS, 0.f);
 
-			outputColor += skybox.SampleLevel(g_samLinearClamp, toLight, mipLevel).rgb * NdotL;
+			outputColor += skybox.SampleLevel(samLinearClamp, toLight, mipLevel).rgb * NdotL;
 			totalWeight += NdotL;
 		}
 	}

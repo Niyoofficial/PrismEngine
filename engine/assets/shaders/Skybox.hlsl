@@ -47,7 +47,7 @@ float4 psmain(PixelInputCube pin) : SV_TARGET
 {
 	TextureCube skybox = ResourceDescriptorHeap[Resources.g_skybox];
 
-	float3 color = skybox.SampleLevel(g_samLinearWrap, pin.positionLocal, 0).rgb;
+	float3 color = skybox.SampleLevel(SamplerDescriptorHeap[SAMPLER_LINEAR_WRAP], pin.positionLocal, 0).rgb;
 	
 	return float4(color, 1.f);
 }

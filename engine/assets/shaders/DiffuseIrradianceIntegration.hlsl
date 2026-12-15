@@ -12,6 +12,8 @@ void main(int3 groupID : SV_GroupID,
 		  int groupIndex : SV_GroupIndex)
 {
 	TextureCube skybox = ResourceDescriptorHeap[Resources.g_skybox];
+
+	SamplerState samLinearWrap = SamplerDescriptorHeap[SAMPLER_LINEAR_WRAP];
     /*
     Temporary disabled because of lack dxc-spirv support:
     error: UAV support not implemented with non-emulated heaps.
@@ -29,8 +31,8 @@ void main(int3 groupID : SV_GroupID,
 		float3 sampleTop = HemisphereSample(Xi, float3(0.f, 1.f, 0.f));
 		float3 sampleBottom = HemisphereSample(Xi, float3(0.f, -1.f, 0.f));
 		
-		float3 colorTop = skybox.SampleLevel(g_samLinearWrap, sampleTop, 0).rgb;
-		float3 colorBottom = skybox.SampleLevel(g_samLinearWrap, sampleBottom, 0).rgb;
+		float3 colorTop = skybox.SampleLevel(samLinearWrap, sampleTop, 0).rgb;
+		float3 colorBottom = skybox.SampleLevel(samLinearWrap, sampleBottom, 0).rgb;
 		radianceSH = radianceSH + SH::ProjectOntoL2(sampleTop, colorTop);
 		radianceSH = radianceSH + SH::ProjectOntoL2(sampleBottom, colorBottom);
 	}

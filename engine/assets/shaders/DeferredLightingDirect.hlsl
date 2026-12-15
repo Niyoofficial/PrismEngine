@@ -74,14 +74,17 @@ float4 psmain(VertexOut pin) : SV_Target
 	Texture2D<float> depthTexture = ResourceDescriptorHeap[Resources.g_depthTexture];
 	Texture2D shadowMap = ResourceDescriptorHeap[Resources.g_shadowMap];
 
+	SamplerState samLinearWrap = SamplerDescriptorHeap[SAMPLER_LINEAR_WRAP];
+	SamplerComparisonState samShadow = SamplerDescriptorHeap[SAMPLER_SHADOW];
+
 	BRDFSurface surface;
-	surface.albedo = albedoTexture.Sample(g_samLinearWrap, pin.texCoords).rgb;
-	float3 rougnessMetalAO = roughnessMetalAOTexture.Sample(g_samLinearWrap, pin.texCoords).rgb;
+	surface.albedo = albedoTexture.Sample(samLinearWrap, pin.texCoords).rgb;
+	float3 rougnessMetalAO = roughnessMetalAOTexture.Sample(samLinearWrap, pin.texCoords).rgb;
 	surface.roughness = rougnessMetalAO.r;
 	surface.metallic = rougnessMetalAO.g;
-	surface.normal = normalTexture.Sample(g_samLinearWrap, pin.texCoords).rgb;
+	surface.normal = normalTexture.Sample(samLinearWrap, pin.texCoords).rgb;
 	
-	float4 projectedPos = float4(pin.ndc.x, pin.ndc.y, depthTexture.Sample(g_samLinearWrap, pin.texCoords), 1.f);
+	float4 projectedPos = float4(pin.ndc.x, pin.ndc.y, depthTexture.Sample(samLinearWrap, pin.texCoords), 1.f);
 	float4 positionWorld =  mul(sceneBuffer.camera.invViewProj, projectedPos);
 	positionWorld.xyz /= positionWorld.w;
 	
@@ -89,7 +92,7 @@ float4 psmain(VertexOut pin) : SV_Target
 
 	float4 shadowPosClip = mul(dirLightPassBuffer.shadowViewProj, float4(positionWorld.xyz, 1.f)); // Hardcoding w = 1 because the shadow map was generated from orthographic projection
 																								   //i.e. w has to be 1 while for perspective w = 0..1 depending on distance from camera
-	float shadowFactor = CalcShadowFactor(shadowPosClip, 8192, shadowMap, g_samShadow);
+	float shadowFactor = CalcShadowFactor(shadowPosClip, 8192, shadowMap, samShadow);
 
 	float3 toLight = normalize(-dirLightPassBuffer.dirLight.direction);
 
