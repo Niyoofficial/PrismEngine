@@ -19,8 +19,7 @@ VulkanShaderReflection::VulkanShaderReflection(VulkanShaderReflection&& other) n
 	m_vertexInputs = std::move(other.m_vertexInputs);
 }
 
-VulkanShaderReflection&
-VulkanShaderReflection::operator=(VulkanShaderReflection&& other) noexcept
+VulkanShaderReflection& VulkanShaderReflection::operator=(VulkanShaderReflection&& other) noexcept
 {
 	if (this != &other)
 	{
@@ -138,10 +137,7 @@ const SpvReflectDescriptorSet& VulkanShaderReflection::GetDescriptorSet(const ui
 	return m_module.descriptor_sets[index];
 }
 
-uint32_t VulkanShaderReflection::GetPushConstantBlockCount() const
-{
-	return m_module.push_constant_block_count;
-}
+uint32_t VulkanShaderReflection::GetPushConstantBlockCount() const { return m_module.push_constant_block_count; }
 
 const SpvReflectBlockVariable& VulkanShaderReflection::GetPushConstantBlock(const uint32_t index) const
 {
@@ -150,10 +146,7 @@ const SpvReflectBlockVariable& VulkanShaderReflection::GetPushConstantBlock(cons
 	return m_module.push_constant_blocks[index];
 }
 
-uint32_t VulkanShaderReflection::GetInputVariableCount() const
-{
-	return static_cast<uint32_t>(m_inputVariables.size());
-}
+uint32_t VulkanShaderReflection::GetInputVariableCount() const { return static_cast<uint32_t>(m_inputVariables.size()); }
 
 const SpvReflectInterfaceVariable& VulkanShaderReflection::GetInputVariable(const uint32_t index) const
 {
@@ -162,15 +155,9 @@ const SpvReflectInterfaceVariable& VulkanShaderReflection::GetInputVariable(cons
 	return *m_inputVariables[index];
 }
 
-const std::vector<SpvReflectInterfaceVariable*>& VulkanShaderReflection::GetInputVariables() const
-{
-	return m_inputVariables;
-}
+const std::vector<SpvReflectInterfaceVariable*>& VulkanShaderReflection::GetInputVariables() const { return m_inputVariables; }
 
-const std::vector<SpvReflectInterfaceVariable*>& VulkanShaderReflection::GetOutputVariables() const
-{
-	return m_outputVariables;
-}
+const std::vector<SpvReflectInterfaceVariable*>& VulkanShaderReflection::GetOutputVariables() const { return m_outputVariables; }
 
 const SpvReflectDescriptorSet* VulkanShaderReflection::FindDescriptorSet(const uint32_t set) const
 {
@@ -185,11 +172,7 @@ const SpvReflectDescriptorSet* VulkanShaderReflection::FindDescriptorSet(const u
 	return nullptr;
 }
 
-const std::vector<VulkanShaderVertexInput>&
-VulkanShaderReflection::GetVertexInputs() const
-{
-	return m_vertexInputs;
-}
+const std::vector<VulkanShaderVertexInput>& VulkanShaderReflection::GetVertexInputs() const { return m_vertexInputs; }
 
 std::vector<VertexAttribute> VulkanShaderReflection::GetVertexAttributeLayout() const
 {
@@ -204,8 +187,7 @@ std::vector<VertexAttribute> VulkanShaderReflection::GetVertexAttributeLayout() 
 	return layout;
 }
 
-VertexAttribute
-VulkanShaderReflection::GetVertexAttribute(const SpvReflectInterfaceVariable& variable)
+VertexAttribute VulkanShaderReflection::GetVertexAttribute(const SpvReflectInterfaceVariable& variable)
 {
 	PE_ASSERT(variable.semantic != nullptr);
 

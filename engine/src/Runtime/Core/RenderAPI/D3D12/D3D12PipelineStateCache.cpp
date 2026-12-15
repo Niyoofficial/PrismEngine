@@ -12,8 +12,8 @@ ID3D12PipelineState* D3D12PipelineStateCache::GetOrCreatePipelineState(const Gra
 	if (m_graphicsPipelineStates.contains(hash))
 		return m_graphicsPipelineStates.at(hash).Get();
 
-	auto vsOutput = D3D12RenderDevice::Get().GetD3D12ShaderCompiler()->GetOrCreateShader(desc.vs);
-	auto psOutput = D3D12RenderDevice::Get().GetD3D12ShaderCompiler()->GetOrCreateShader(desc.ps);
+	const auto& vsOutput = D3D12RenderDevice::Get().GetD3D12ShaderCompiler()->GetOrCreateShader(desc.vs);
+	const auto& psOutput = D3D12RenderDevice::Get().GetD3D12ShaderCompiler()->GetOrCreateShader(desc.ps);
 
 	auto d3d12PipelineStateDesc = GetD3D12PipelineStateDesc(desc, vsOutput, psOutput, rtvs, dsv);
 	ComPtr<ID3D12PipelineState> pipelineState;
@@ -31,7 +31,7 @@ ID3D12PipelineState* D3D12PipelineStateCache::GetOrCreatePipelineState(const Gra
 
 ID3D12PipelineState* D3D12PipelineStateCache::GetOrCreatePipelineState(const ComputePipelineStateDesc& desc)
 {
-	auto csOutput = D3D12RenderDevice::Get().GetD3D12ShaderCompiler()->GetOrCreateShader(desc.cs);
+	const auto& csOutput = D3D12RenderDevice::Get().GetD3D12ShaderCompiler()->GetOrCreateShader(desc.cs);
 
 	uint64_t hash = HashPipelineStateDesc(desc);
 

@@ -1,7 +1,6 @@
 #pragma once
 
 #include <future>
-#include <vulkan/vulkan_core.h>
 #include "Prism/Render/Texture.h"
 #include "vk_mem_alloc.h"
 

@@ -1,7 +1,6 @@
 #include "VulkanSwapchain.h"
 
 #include <SDL3/SDL_vulkan.h>
-
 #include "Prism/Base/Platform.h"
 #include "Prism/Base/Window.h"
 #include "VulkanRenderCommandQueue.h"

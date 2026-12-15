@@ -1,7 +1,7 @@
 #pragma once
 
-#include <vulkan/vulkan_core.h>
 #include "Prism/Render/BufferView.h"
+#include "VulkanDynamicBufferAllocator.h"
 
 namespace Prism::Render::Vulkan
 {
@@ -13,13 +13,13 @@ public:
 
 	[[nodiscard]] BufferViewDesc GetViewDesc() const override { return m_viewDesc; }
 
-	[[nodiscard]] VkDescriptorBufferInfo GetDescriptorBufferInfo() const { return m_descriptorBufferInfo; }
-
 	[[nodiscard]] VkDescriptorType GetDescriptorType() const { return m_descriptorType; }
 
 	[[nodiscard]] uint32_t GetBindlessIndex() const;
 
 	void RegisterBindless();
+
+	[[nodiscard]] uint32_t BuildDynamicDescriptor(const DynamicBufferAllocator::Allocation& allocation) const;
 
 private:
 	BufferViewDesc m_viewDesc;

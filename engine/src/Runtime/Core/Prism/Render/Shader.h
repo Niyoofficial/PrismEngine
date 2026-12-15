@@ -35,6 +35,24 @@ struct ShaderDesc
 	ShaderType shaderType;
 };
 
+struct ShaderResourceIndex
+{
+	std::wstring name;
+
+	uint32_t byteOffset = 0;
+};
+
+struct ShaderResourceIndexLayout
+{
+	uint32_t byteOffset = 0;
+
+	uint32_t byteSize = 0;
+
+	std::vector<ShaderResourceIndex> members;
+
+	bool IsEmpty() const { return members.empty(); }
+};
+
 YAML::Emitter& operator<<(YAML::Emitter& out, const ShaderDesc& shaderCreateInfo);
 }
 

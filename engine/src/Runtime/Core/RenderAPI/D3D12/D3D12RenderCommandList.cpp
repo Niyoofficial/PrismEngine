@@ -501,91 +501,106 @@ void D3D12RenderCommandList::SetupDrawOrDispatch(PipelineStateType type)
 			shaders[0] = &pso.cs;
 		}
 
-		std::vector<D3D12_ROOT_PARAMETER> rootParams;
+		constexpr uint32_t resourceIndexCount = 64; // must match the D3D12RootSignature root constants
+		std::array<uint32_t, resourceIndexCount> resourceIndices;
+		resourceIndices.fill(UINT32_MAX);
+
+		const ShaderResourceIndexLayout* resourceIndexLayout = nullptr;
+		int32_t rootParamIndex = -1;
 
 		for (const ShaderDesc* shader : shaders)
 		{
-			int32_t rootParamIndex = -1;
-			if constexpr (std::is_same_v<T, GraphicsPipelineStateDesc>)
-				rootParamIndex = D3D12RenderDevice::Get().GetGlobalRootSignature(PipelineStateType::Graphics)->GetRootParamIndexForShader(shader->shaderType);
-			else if constexpr (std::is_same_v<T, ComputePipelineStateDesc>)
-				rootParamIndex = D3D12RenderDevice::Get().GetGlobalRootSignature(PipelineStateType::Compute)->GetRootParamIndexForShader(shader->shaderType);
+			const auto& output = D3D12RenderDevice::Get().GetD3D12ShaderCompiler()->GetOrCreateShader(*shader);
 
-			ComPtr<ID3D12ShaderReflection> reflection = D3D12RenderDevice::Get().GetD3D12ShaderCompiler()->GetOrCreateShader(*shader).reflection;
-
-			D3D12_SHADER_DESC shaderDesc;
-			PE_ASSERT_HR(reflection->GetDesc(&shaderDesc));
-
-			PE_ASSERT(shaderDesc.ConstantBuffers <= 1, "You are only supposed to use 1 constant buffer to get indices to a descriptor heap");
-
-			if (shaderDesc.ConstantBuffers == 0)
-				continue;
-
-			ID3D12ShaderReflectionConstantBuffer* cbReflection = reflection->GetConstantBufferByIndex(0);
-			PE_ASSERT(cbReflection);
-
-			D3D12_SHADER_BUFFER_DESC cbDesc;
-			PE_ASSERT_HR(cbReflection->GetDesc(&cbDesc));
-
-			for (int32_t i = 0; i < (int32_t)cbDesc.Variables; ++i)
+			if (output.resourceIndices.IsEmpty())
 			{
-				ID3D12ShaderReflectionVariable* varReflection = cbReflection->GetVariableByIndex(i);
-				PE_ASSERT(varReflection);
-				D3D12_SHADER_VARIABLE_DESC varDesc;
-				PE_ASSERT_HR(varReflection->GetDesc(&varDesc));
-
-				ID3D12ShaderReflectionType* varTypeReflection = varReflection->GetType();
-				PE_ASSERT(varTypeReflection);
-				D3D12_SHADER_TYPE_DESC varTypeDesc;
-				PE_ASSERT_HR(varTypeReflection->GetDesc(&varTypeDesc));
-
-				PE_ASSERT(varTypeDesc.Type == D3D_SVT_INT, "Indices must be of type int");
-
-				auto rootResIt = m_rootResources.find(StringToWString(varDesc.Name));
-				if (rootResIt != m_rootResources.end())
-				{
-					for (auto& [view, dynamicAllocation] : rootResIt->second)
-					{
-						PE_ASSERT(view);
-
-						UINT data;
-						if (view->IsViewOfDynamicResource())
-						{
-							auto descriptor = D3D12RenderDevice::Get().AllocateDescriptors(GetDescriptorHeapTypeFromView(view));
-							BuildDynamicResourceDescriptor(view, descriptor.GetCPUHandle(), dynamicAllocation);
-							int32_t handleIndex = descriptor.GetHandleIndexInHeap();
-
-							data = std::bit_cast<UINT>(handleIndex);
-
-							m_dynamicDescriptors.push_back(std::move(descriptor));
-						}
-						else
-						{
-							int32_t handleIndex = GetDescriptorFromView(view).GetHandleIndexInHeap();
-
-							data = std::bit_cast<UINT>(handleIndex);
-						}
-
-						if constexpr (std::is_same_v<T, GraphicsPipelineStateDesc>)
-							m_commandList->SetGraphicsRoot32BitConstant(rootParamIndex, data, i);
-						else if constexpr (std::is_same_v<T, ComputePipelineStateDesc>)
-							m_commandList->SetComputeRoot32BitConstant(rootParamIndex, data, i);
-					}
-				}
-				else
-				{
-					//PE_RENDER_LOG(Info, "{} resource wasn't set in shader {} with entry name \"{}\", index will be set to -1",
-					//	varDesc.Name, shader->GetCreateInfo().filepath, shader->GetCreateInfo().entryName);
-
-					// We set the handle to -1 to indicate that nothing is bound to it
-					UINT data = std::bit_cast<UINT>(-1);
-
-					if constexpr (std::is_same_v<T, GraphicsPipelineStateDesc>)
-						m_commandList->SetGraphicsRoot32BitConstant(rootParamIndex, data, i);
-					else if constexpr (std::is_same_v<T, ComputePipelineStateDesc>)
-						m_commandList->SetComputeRoot32BitConstant(rootParamIndex, data, i);
-				}
+				continue;
 			}
+
+			if (!resourceIndexLayout)
+			{
+				resourceIndexLayout = &output.resourceIndices;
+
+				if constexpr (std::is_same_v<T, GraphicsPipelineStateDesc>)
+					rootParamIndex = D3D12RenderDevice::Get().GetGlobalRootSignature(PipelineStateType::Graphics)->GetRootParamIndexForShader(shader->shaderType);
+				else if constexpr (std::is_same_v<T, ComputePipelineStateDesc>)
+					rootParamIndex = D3D12RenderDevice::Get().GetGlobalRootSignature(PipelineStateType::Compute)->GetRootParamIndexForShader(shader->shaderType);
+
+				continue;
+			}
+
+			// All shader stages share the same root parameter, so they have to agree on the layout
+			PE_ASSERT(resourceIndexLayout->members.size() == output.resourceIndices.members.size(),
+					  "Shader stages have incompatible resource index layouts");
+
+			for (size_t i = 0; i < resourceIndexLayout->members.size() && i < output.resourceIndices.members.size(); ++i)
+			{
+				PE_ASSERT(resourceIndexLayout->members[i].name == output.resourceIndices.members[i].name &&
+						  resourceIndexLayout->members[i].byteOffset == output.resourceIndices.members[i].byteOffset,
+						  "Shader stages have incompatible resource index layouts");
+			}
+		}
+
+		if (!resourceIndexLayout)
+		{
+			return;
+		}
+
+		for (const auto& member : resourceIndexLayout->members)
+		{
+			const uint32_t dwordIndex =
+				(resourceIndexLayout->byteOffset + member.byteOffset) / static_cast<uint32_t>(sizeof(uint32_t));
+
+			PE_ASSERT(dwordIndex < resourceIndices.size(), "Resource index \"{}\" is out of the root constant range",
+					  WStringToString(member.name));
+
+			if (dwordIndex >= resourceIndices.size())
+			{
+				continue;
+			}
+
+			const auto rootResIt = m_rootResources.find(member.name);
+
+			if (rootResIt == m_rootResources.end() || rootResIt->second.empty())
+			{
+				// Stays -1, which means that the resource is not bound
+				continue;
+			}
+
+			RenderResourceView* view = rootResIt->second.front().view.Raw();
+			PE_ASSERT(view);
+
+			if (!view)
+			{
+				continue;
+			}
+
+			if (view->IsViewOfDynamicResource())
+			{
+				auto descriptor = D3D12RenderDevice::Get().AllocateDescriptors(GetDescriptorHeapTypeFromView(view));
+				BuildDynamicResourceDescriptor(view, descriptor.GetCPUHandle(), rootResIt->second.front().dynamicAllocation);
+
+				resourceIndices[dwordIndex] = std::bit_cast<uint32_t>(descriptor.GetHandleIndexInHeap());
+
+				m_dynamicDescriptors.push_back(std::move(descriptor));
+			}
+			else
+			{
+				resourceIndices[dwordIndex] = std::bit_cast<uint32_t>(GetDescriptorFromView(view).GetHandleIndexInHeap());
+			}
+		}
+
+		PE_ASSERT(rootParamIndex >= 0, "Invalid root parameter index for the resource indices");
+
+		if constexpr (std::is_same_v<T, GraphicsPipelineStateDesc>)
+		{
+			m_commandList->SetGraphicsRoot32BitConstants(static_cast<uint32_t>(rootParamIndex), resourceIndexCount,
+														 resourceIndices.data(), 0);
+		}
+		else if constexpr (std::is_same_v<T, ComputePipelineStateDesc>)
+		{
+			m_commandList->SetComputeRoot32BitConstants(static_cast<uint32_t>(rootParamIndex), resourceIndexCount,
+														resourceIndices.data(), 0);
 		}
 	};
 

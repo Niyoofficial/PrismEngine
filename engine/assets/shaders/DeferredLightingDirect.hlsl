@@ -1,17 +1,15 @@
 #include "BRDF.hlsli"
 #include "BindlessResources.hlsli"
 
-cbuffer Resources
-{
+RESOURCE_INDICES(LightingResources,
 	int g_sceneBuffer;
 	int g_dirLightPassBuffer;
 	int g_shadowMap;
-
 	int g_colorTexture;
 	int g_normalTexture;
 	int g_roughnessMetalAOTexture;
 	int g_depthTexture;
-}
+);
 
 struct SceneBuffer
 {
@@ -67,23 +65,26 @@ float3 CalcLight(BRDFSurface surface, float3 lightColor, float3 toLight, float3 
 
 float4 psmain(VertexOut pin) : SV_Target
 {
-	SceneBuffer sceneBuffer = GET_BINDLESS_UNIFORM_BUFFER(SceneBuffer, g_sceneBuffer);
-	DirectionalLightPassBuffer dirLightPassBuffer = GET_BINDLESS_UNIFORM_BUFFER(DirectionalLightPassBuffer, g_dirLightPassBuffer);
+	ConstantBuffer<SceneBuffer> sceneBuffer = ResourceDescriptorHeap[Resources.g_sceneBuffer];
+	ConstantBuffer<DirectionalLightPassBuffer> dirLightPassBuffer = ResourceDescriptorHeap[Resources.g_dirLightPassBuffer];
 	
-	Texture2D normalTexture = ResourceDescriptorHeap[g_normalTexture];
-	Texture2D roughnessMetalAOTexture = ResourceDescriptorHeap[g_roughnessMetalAOTexture];
-	Texture2D albedoTexture = ResourceDescriptorHeap[g_colorTexture];
-	Texture2D<float> depthTexture = ResourceDescriptorHeap[g_depthTexture];
-	Texture2D shadowMap = ResourceDescriptorHeap[g_shadowMap];
+	Texture2D normalTexture = ResourceDescriptorHeap[Resources.g_normalTexture];
+	Texture2D roughnessMetalAOTexture = ResourceDescriptorHeap[Resources.g_roughnessMetalAOTexture];
+	Texture2D albedoTexture = ResourceDescriptorHeap[Resources.g_colorTexture];
+	Texture2D<float> depthTexture = ResourceDescriptorHeap[Resources.g_depthTexture];
+	Texture2D shadowMap = ResourceDescriptorHeap[Resources.g_shadowMap];
+
+	SamplerState samLinearWrap = SamplerDescriptorHeap[SAMPLER_LINEAR_WRAP];
+	SamplerComparisonState samShadow = SamplerDescriptorHeap[SAMPLER_SHADOW];
 
 	BRDFSurface surface;
-	surface.albedo = albedoTexture.Sample(g_samLinearWrap, pin.texCoords).rgb;
-	float3 rougnessMetalAO = roughnessMetalAOTexture.Sample(g_samLinearWrap, pin.texCoords).rgb;
+	surface.albedo = albedoTexture.Sample(samLinearWrap, pin.texCoords).rgb;
+	float3 rougnessMetalAO = roughnessMetalAOTexture.Sample(samLinearWrap, pin.texCoords).rgb;
 	surface.roughness = rougnessMetalAO.r;
 	surface.metallic = rougnessMetalAO.g;
-	surface.normal = normalTexture.Sample(g_samLinearWrap, pin.texCoords).rgb;
+	surface.normal = normalTexture.Sample(samLinearWrap, pin.texCoords).rgb;
 	
-	float4 projectedPos = float4(pin.ndc.x, pin.ndc.y, depthTexture.Sample(g_samLinearWrap, pin.texCoords), 1.f);
+	float4 projectedPos = float4(pin.ndc.x, pin.ndc.y, depthTexture.Sample(samLinearWrap, pin.texCoords), 1.f);
 	float4 positionWorld =  mul(sceneBuffer.camera.invViewProj, projectedPos);
 	positionWorld.xyz /= positionWorld.w;
 	
@@ -91,7 +92,7 @@ float4 psmain(VertexOut pin) : SV_Target
 
 	float4 shadowPosClip = mul(dirLightPassBuffer.shadowViewProj, float4(positionWorld.xyz, 1.f)); // Hardcoding w = 1 because the shadow map was generated from orthographic projection
 																								   //i.e. w has to be 1 while for perspective w = 0..1 depending on distance from camera
-	float shadowFactor = CalcShadowFactor(shadowPosClip, 8192, shadowMap, g_samShadow);
+	float shadowFactor = CalcShadowFactor(shadowPosClip, 8192, shadowMap, samShadow);
 
 	float3 toLight = normalize(-dirLightPassBuffer.dirLight.direction);
 

@@ -1,11 +1,13 @@
 #include "VulkanRenderDevice.h"
 
+#include <volk.h>
 #include <SDL3/SDL_vulkan.h>
 #include <imgui_impl_sdl3.h>
 #include <iostream>
 #include "Prism/Base/Application.h"
 #include "VulkanBuffer.h"
 #include "VulkanBufferView.h"
+#include "VulkanDynamicBufferAllocator.h"
 #include "VulkanPipelineLayoutCache.h"
 #include "VulkanRenderCommandQueue.h"
 #include "VulkanSwapchain.h"
@@ -20,12 +22,15 @@ constexpr uint32_t applicationVulkanApiVersion = VK_API_VERSION_1_3;
 constexpr std::array<const char*, 1> applicationValidationLayers{
 	"VK_LAYER_KHRONOS_validation",
 };
-constexpr std::array<const char*, 5> applicationDeviceExtensions{
+constexpr std::array<const char*, 8> applicationDeviceExtensions{
 	VK_KHR_SWAPCHAIN_EXTENSION_NAME,
+	VK_KHR_MAINTENANCE_5_EXTENSION_NAME,
 	VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME,
 	VK_EXT_MUTABLE_DESCRIPTOR_TYPE_EXTENSION_NAME,
+	VK_EXT_DESCRIPTOR_HEAP_EXTENSION_NAME,
 	VK_GOOGLE_USER_TYPE_EXTENSION_NAME,
 	VK_GOOGLE_HLSL_FUNCTIONALITY_1_EXTENSION_NAME,
+	VK_KHR_SHADER_UNTYPED_POINTERS_EXTENSION_NAME,
 };
 constexpr int64_t defaultVulkanMemoryAlignment = 256;
 constexpr uint32_t defaultImGuiDescriptorPoolSize = 1000;
@@ -51,10 +56,12 @@ VulkanRenderDevice::VulkanRenderDevice(const RenderDeviceParams& params) : Rende
 {
 	CreateVulkanInstance(params);
 
+#if PE_BUILD_DEBUG
 	if (params.enableDebugLayer)
 	{
 		CreateDebugMessenger();
 	}
+#endif
 
 	PickPhysicalDevice();
 
@@ -64,13 +71,13 @@ VulkanRenderDevice::VulkanRenderDevice(const RenderDeviceParams& params) : Rende
 
 	InitDeviceSubsystems();
 
-	CreateDescriptorSetLayoutCache();
-
 	CreatePipelineLayoutCache();
 
 	CreatePipelineCache();
 
 	CreateBindlessManager();
+
+	CreateDynamicBufferAllocator();
 }
 
 VulkanRenderDevice::~VulkanRenderDevice()
@@ -80,7 +87,6 @@ VulkanRenderDevice::~VulkanRenderDevice()
 	m_bindlessManager.reset();
 	m_pipelineCache.reset();
 	m_pipelineLayoutCache.reset();
-	m_descriptorSetLayoutCache.reset();
 
 	if (m_allocator)
 	{
@@ -96,13 +102,7 @@ VulkanRenderDevice::~VulkanRenderDevice()
 
 	if (m_debugMessenger)
 	{
-		const auto vkDestroyDebugUtilsMessengerEXTFunction = reinterpret_cast<PFN_vkDestroyDebugUtilsMessengerEXT>(
-			vkGetInstanceProcAddr(m_instance, "vkDestroyDebugUtilsMessengerEXT"));
-
-		if (vkDestroyDebugUtilsMessengerEXTFunction)
-		{
-			vkDestroyDebugUtilsMessengerEXTFunction(m_instance, m_debugMessenger, nullptr);
-		}
+		vkDestroyDebugUtilsMessengerEXT(m_instance, m_debugMessenger, nullptr);
 
 		m_debugMessenger = VK_NULL_HANDLE;
 	}
@@ -250,6 +250,57 @@ void VulkanRenderDevice::ShutdownImGui()
 	m_initializedImGui = false;
 }
 
+DynamicBufferAllocator::Allocation VulkanRenderDevice::AllocateDynamicBufferMemory(const int64_t size) const
+{
+	return m_dynamicBufferAllocator->Allocate(size);
+}
+
+VkBuffer VulkanRenderDevice::GetVkBufferForDynamicAllocation(const int64_t ringBufferID) const
+{
+	return m_dynamicBufferAllocator->GetVkBuffer(ringBufferID);
+}
+
+VkDeviceAddress VulkanRenderDevice::GetDynamicBufferDeviceAddress(const int64_t ringBufferID) const
+{
+	return m_dynamicBufferAllocator->GetDeviceAddress(ringBufferID);
+}
+
+void VulkanRenderDevice::FlushDynamicBufferMemory(const DynamicBufferAllocator::Allocation& allocation)
+{
+	PE_ASSERT(allocation.IsValid(), "Invalid dynamic buffer allocation");
+
+	PE_ASSERT(m_dynamicBufferAllocator->Flush(allocation) == VK_SUCCESS, "Failed to flush dynamic buffer memory");
+}
+
+void VulkanRenderDevice::ReleaseStaleResources()
+{
+	RenderDevice::ReleaseStaleResources();
+
+	m_dynamicBufferAllocator->CloseCmdListAllocations(GetRenderCommandQueue()->GetLastSubmittedCmdListFenceValue());
+	m_dynamicBufferAllocator->ReleaseStaleAllocations(GetRenderCommandQueue()->GetCompletedFenceValue());
+}
+
+void VulkanRenderDevice::SetDebugName(VkObjectType objectType, const uint64_t objectHandle, const std::string& name) const
+{
+#if PE_BUILD_DEBUG
+	if (objectHandle == 0 || name.empty())
+	{
+		return;
+	}
+
+	const VkDebugUtilsObjectNameInfoEXT nameInfo{
+		.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT,
+		.objectType = objectType,
+		.objectHandle = objectHandle,
+		.pObjectName = name.c_str(),
+	};
+
+	const VkResult result = vkSetDebugUtilsObjectNameEXT(m_device, &nameInfo);
+
+	PE_ASSERT(result == VK_SUCCESS);
+#endif
+}
+
 void VulkanRenderDevice::BeginRenderFrame()
 {
 	RenderDevice::BeginRenderFrame();
@@ -263,12 +314,6 @@ void VulkanRenderDevice::BeginRenderFrame()
 		// TODO
 		// implement proper swapchain image acquisition and synchronization
 		GetVulkanRenderCommandQueue()->Flush(CommandQueueFlushType::WaitForCompletion);
-
-		GetBindlessManager()->ResetResourcesAllocator(m_frameIndex);
-
-#ifdef PE_BUILD_DEBUG
-		GetBindlessManager()->DebugRewriteHeapDescriptors(GetDevice());
-#endif
 
 		swapchain->PrepareFrame();
 	}
@@ -313,6 +358,11 @@ void VulkanRenderDevice::CreateVulkanInstance(const RenderDeviceParams& params)
 		std::cerr << "SDL_Vulkan_LoadLibrary failed: " << SDL_GetError() << std::endl;
 	}
 
+	const auto vkGetInstanceProcAddr = reinterpret_cast<PFN_vkGetInstanceProcAddr>(SDL_Vulkan_GetVkGetInstanceProcAddr());
+	//volkInitializeCustom(vkGetInstanceProcAddr);
+
+	PE_ASSERT(volkInitialize() == VK_SUCCESS, "Failed to initialize volk");
+
 	VkApplicationInfo applicationInfo{
 		.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
 		.pApplicationName = applicationName.data(),
@@ -328,12 +378,14 @@ void VulkanRenderDevice::CreateVulkanInstance(const RenderDeviceParams& params)
 
 	std::vector extensions(sdlExtensions, sdlExtensions + extensionCount);
 
+#if PE_BUILD_DEBUG
+	extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+
 	if (params.enableDebugLayer)
 	{
-		extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
-
 		PE_ASSERT(AreValidationLayerSupported());
 	}
+#endif
 
 	const VkInstanceCreateInfo createInfo{
 		.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
@@ -345,6 +397,8 @@ void VulkanRenderDevice::CreateVulkanInstance(const RenderDeviceParams& params)
 	};
 
 	PE_ASSERT(vkCreateInstance(&createInfo, nullptr, &m_instance) == VK_SUCCESS);
+
+	volkLoadInstance(m_instance);
 }
 
 void VulkanRenderDevice::CreateDebugMessenger()
@@ -358,12 +412,7 @@ void VulkanRenderDevice::CreateDebugMessenger()
 		.pUserData = nullptr,
 	};
 
-	const auto vkCreateDebugUtilsMessengerEXTFunction =
-		reinterpret_cast<PFN_vkCreateDebugUtilsMessengerEXT>(vkGetInstanceProcAddr(m_instance, "vkCreateDebugUtilsMessengerEXT"));
-
-	PE_ASSERT(vkCreateDebugUtilsMessengerEXTFunction);
-
-	PE_ASSERT(vkCreateDebugUtilsMessengerEXTFunction(m_instance, &debugCreateInfo, nullptr, &m_debugMessenger) == VK_SUCCESS);
+	PE_ASSERT(vkCreateDebugUtilsMessengerEXT(m_instance, &debugCreateInfo, nullptr, &m_debugMessenger) == VK_SUCCESS);
 }
 
 bool VulkanRenderDevice::AreValidationLayerSupported() const
@@ -438,9 +487,19 @@ bool VulkanRenderDevice::IsPhysicalDeviceSuitable(const VkPhysicalDevice physica
 		return false;
 	}
 
+	VkPhysicalDeviceShaderUntypedPointersFeaturesKHR shaderUntypedPointers{
+		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_UNTYPED_POINTERS_FEATURES_KHR,
+		.pNext = nullptr,
+	};
+
+	VkPhysicalDeviceDescriptorHeapFeaturesEXT descriptorHeap{
+		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_HEAP_FEATURES_EXT,
+		.pNext = &shaderUntypedPointers,
+	};
+
 	VkPhysicalDeviceMutableDescriptorTypeFeaturesEXT mutableDescriptorType{
 		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MUTABLE_DESCRIPTOR_TYPE_FEATURES_EXT,
-		.pNext = nullptr,
+		.pNext = &descriptorHeap,
 	};
 
 	VkPhysicalDeviceExtendedDynamicStateFeaturesEXT extendedDynamicState{
@@ -465,13 +524,15 @@ bool VulkanRenderDevice::IsPhysicalDeviceSuitable(const VkPhysicalDevice physica
 
 	vkGetPhysicalDeviceFeatures2(physicalDevice, &features);
 
-	return mutableDescriptorType.mutableDescriptorType && extendedDynamicState.extendedDynamicState &&
-		features13.dynamicRendering && features13.synchronization2 && features12.shaderFloat16 &&
-		features12.shaderUniformBufferArrayNonUniformIndexing && features12.shaderSampledImageArrayNonUniformIndexing &&
-		features12.shaderStorageBufferArrayNonUniformIndexing && features12.shaderStorageImageArrayNonUniformIndexing &&
-		features12.descriptorBindingUniformBufferUpdateAfterBind && features12.descriptorBindingSampledImageUpdateAfterBind &&
-		features12.descriptorBindingStorageImageUpdateAfterBind && features12.descriptorBindingStorageBufferUpdateAfterBind &&
-		features12.descriptorBindingPartiallyBound && features12.runtimeDescriptorArray && features12.timelineSemaphore && [&]
+	return shaderUntypedPointers.shaderUntypedPointers && descriptorHeap.descriptorHeap &&
+		mutableDescriptorType.mutableDescriptorType && extendedDynamicState.extendedDynamicState && features13.dynamicRendering &&
+		features13.synchronization2 && features12.shaderFloat16 && features12.shaderUniformBufferArrayNonUniformIndexing &&
+		features12.shaderSampledImageArrayNonUniformIndexing && features12.shaderStorageBufferArrayNonUniformIndexing &&
+		features12.shaderStorageImageArrayNonUniformIndexing && features12.descriptorBindingUniformBufferUpdateAfterBind &&
+		features12.descriptorBindingSampledImageUpdateAfterBind && features12.descriptorBindingStorageImageUpdateAfterBind &&
+		features12.descriptorBindingStorageBufferUpdateAfterBind && features12.descriptorBindingPartiallyBound &&
+		features12.runtimeDescriptorArray && features12.timelineSemaphore &&
+		features12.descriptorBindingVariableDescriptorCount && features12.bufferDeviceAddress && [&]
 	{
 		VkPhysicalDeviceFeatures coreFeatures{};
 		vkGetPhysicalDeviceFeatures(physicalDevice, &coreFeatures);
@@ -514,8 +575,20 @@ void VulkanRenderDevice::CreateLogicalDevice()
 		.pQueuePriorities = &queuePriority,
 	};
 
+	VkPhysicalDeviceShaderUntypedPointersFeaturesKHR shaderUntypedPointers{
+		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_UNTYPED_POINTERS_FEATURES_KHR,
+		.shaderUntypedPointers = VK_TRUE,
+	};
+
+	VkPhysicalDeviceDescriptorHeapFeaturesEXT descriptorHeap{
+		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_HEAP_FEATURES_EXT,
+		.pNext = &shaderUntypedPointers,
+		.descriptorHeap = VK_TRUE,
+	};
+
 	VkPhysicalDeviceMutableDescriptorTypeFeaturesEXT featureMutableDescriptorType{
 		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MUTABLE_DESCRIPTOR_TYPE_FEATURES_EXT,
+		.pNext = &descriptorHeap,
 		.mutableDescriptorType = VK_TRUE,
 	};
 
@@ -541,6 +614,7 @@ void VulkanRenderDevice::CreateLogicalDevice()
 		.descriptorBindingVariableDescriptorCount = VK_TRUE,
 		.runtimeDescriptorArray = VK_TRUE,
 		.timelineSemaphore = VK_TRUE,
+		.bufferDeviceAddress = VK_TRUE,
 	};
 
 	VkPhysicalDeviceVulkan13Features features13{
@@ -570,6 +644,8 @@ void VulkanRenderDevice::CreateLogicalDevice()
 
 	PE_ASSERT(vkCreateDevice(m_physicalDevice, &createInfo, nullptr, &m_device) == VK_SUCCESS);
 
+	volkLoadDevice(m_device);
+
 	VkQueue graphicsQueue{};
 	vkGetDeviceQueue(m_device, m_graphicsQueueFamilyIndex, 0, &graphicsQueue);
 
@@ -578,12 +654,19 @@ void VulkanRenderDevice::CreateLogicalDevice()
 
 void VulkanRenderDevice::CreateAllocator()
 {
-	const VmaAllocatorCreateInfo allocatorInfo{
+	VmaAllocatorCreateInfo allocatorInfo{
+		.flags = VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT,
 		.physicalDevice = m_physicalDevice,
 		.device = m_device,
 		.instance = m_instance,
 		.vulkanApiVersion = applicationVulkanApiVersion,
 	};
+
+	VmaVulkanFunctions vmaFunctions{};
+	const VkResult importResult = vmaImportVulkanFunctionsFromVolk(&allocatorInfo, &vmaFunctions);
+	PE_ASSERT(importResult == VK_SUCCESS);
+
+	allocatorInfo.pVulkanFunctions = &vmaFunctions;
 
 	PE_ASSERT(vmaCreateAllocator(&allocatorInfo, &m_allocator) == VK_SUCCESS);
 }
@@ -614,17 +697,15 @@ uint32_t VulkanRenderDevice::FindGraphicsQueueFamilyIndex(const VkPhysicalDevice
 	return UINT32_MAX;
 }
 
-void VulkanRenderDevice::CreateDescriptorSetLayoutCache()
-{
-	m_descriptorSetLayoutCache = std::make_unique<VulkanDescriptorSetLayoutCache>();
-}
-
-void VulkanRenderDevice::CreatePipelineLayoutCache()
-{
-	m_pipelineLayoutCache = std::make_unique<VulkanPipelineLayoutCache>(*m_descriptorSetLayoutCache);
-}
+void VulkanRenderDevice::CreatePipelineLayoutCache() { m_pipelineLayoutCache = std::make_unique<VulkanPipelineLayoutCache>(); }
 
 void VulkanRenderDevice::CreatePipelineCache() { m_pipelineCache = std::make_unique<VulkanPipelineCache>(); }
 
 void VulkanRenderDevice::CreateBindlessManager() { m_bindlessManager = std::make_unique<VulkanBindlessManager>(); }
+
+void VulkanRenderDevice::CreateDynamicBufferAllocator()
+{
+	m_dynamicBufferAllocator =
+		std::make_unique<DynamicBufferAllocator>(m_device, m_allocator, 16 * 1024 * 1024, defaultVulkanMemoryAlignment);
+}
 } // namespace Prism::Render::Vulkan

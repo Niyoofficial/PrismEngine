@@ -2,18 +2,16 @@
 #include "FullscreenTriangleVertexShader.hlsli"
 #include "BindlessResources.hlsli"
 
-cbuffer Resources
-{
+RESOURCE_INDICES(LightingResources,
 	int g_sceneBuffer;
 	int g_irradiance;
 	int g_envMap;
 	int g_brdfLUT;
-
 	int g_colorTexture;
 	int g_normalTexture;
 	int g_roughnessMetalAOTexture;
 	int g_depthTexture;
-}
+);
 
 struct SceneBuffer
 {
@@ -27,24 +25,26 @@ struct SceneIrradiance
 
 float4 psmain(FullscreenVertexOut pin) : SV_Target
 {
-	 SceneBuffer sceneBuffer = GET_BINDLESS_UNIFORM_BUFFER(SceneBuffer, g_sceneBuffer);
-     SceneIrradiance sceneIrradiance = GET_BINDLESS_UNIFORM_BUFFER(SceneIrradiance, g_irradiance);
+	ConstantBuffer<SceneBuffer> sceneBuffer = ResourceDescriptorHeap[Resources.g_sceneBuffer];
+    ConstantBuffer<SceneIrradiance> sceneIrradiance = ResourceDescriptorHeap[Resources.g_irradiance];
 
-	Texture2D normalTexture = ResourceDescriptorHeap[g_normalTexture];
-	Texture2D roughnessMetalAOTexture = ResourceDescriptorHeap[g_roughnessMetalAOTexture];
-	Texture2D albedoTexture = ResourceDescriptorHeap[g_colorTexture];
-	Texture2D<float> depthTexture = ResourceDescriptorHeap[g_depthTexture];
-	TextureCube prefilteredEnvMap = ResourceDescriptorHeap[g_envMap];
-	Texture2D brdfLUT = ResourceDescriptorHeap[g_brdfLUT];
+	Texture2D normalTexture = ResourceDescriptorHeap[Resources.g_normalTexture];
+	Texture2D roughnessMetalAOTexture = ResourceDescriptorHeap[Resources.g_roughnessMetalAOTexture];
+	Texture2D albedoTexture = ResourceDescriptorHeap[Resources.g_colorTexture];
+	Texture2D<float> depthTexture = ResourceDescriptorHeap[Resources.g_depthTexture];
+	TextureCube prefilteredEnvMap = ResourceDescriptorHeap[Resources.g_envMap];
+	Texture2D brdfLUT = ResourceDescriptorHeap[Resources.g_brdfLUT];
+
+	SamplerState samLinearWrap = SamplerDescriptorHeap[SAMPLER_LINEAR_WRAP];
 
 	BRDFSurface surface;
-	surface.albedo = albedoTexture.Sample(g_samLinearWrap, pin.texCoords).rgb;
-	float3 rougnessMetalAO = roughnessMetalAOTexture.Sample(g_samLinearWrap, pin.texCoords).rgb;
+	surface.albedo = albedoTexture.Sample(samLinearWrap, pin.texCoords).rgb;
+	float3 rougnessMetalAO = roughnessMetalAOTexture.Sample(samLinearWrap, pin.texCoords).rgb;
 	surface.roughness = rougnessMetalAO.r;
 	surface.metallic = rougnessMetalAO.g;
-	surface.normal = normalTexture.Sample(g_samLinearWrap, pin.texCoords).rgb;
+	surface.normal = normalTexture.Sample(samLinearWrap, pin.texCoords).rgb;
 	
-	float4 projectedPos = float4(pin.ndc.x, pin.ndc.y, depthTexture.Sample(g_samLinearWrap, pin.texCoords), 1.f);
+	float4 projectedPos = float4(pin.ndc.x, pin.ndc.y, depthTexture.Sample(samLinearWrap, pin.texCoords), 1.f);
 	float4 positionWorld =  mul(sceneBuffer.camera.invViewProj, projectedPos);
 	positionWorld.xyz /= positionWorld.w;
 	
@@ -52,8 +52,8 @@ float4 psmain(FullscreenVertexOut pin) : SV_Target
 	
 	float3 r = reflect(-toCamera, surface.normal);
 	const int MAX_MIP_LEVEL = 5;
-	float3 prefilteredSpecularColor = prefilteredEnvMap.SampleLevel(g_samLinearWrap, r, surface.roughness * MAX_MIP_LEVEL).xyz;
-	float2 F0ScaleBias = brdfLUT.SampleLevel(g_samLinearClamp, float2(max(dot(surface.normal, toCamera), 0.f), surface.roughness), 0).xy;
+	float3 prefilteredSpecularColor = prefilteredEnvMap.SampleLevel(samLinearWrap, r, surface.roughness * MAX_MIP_LEVEL).xyz;
+	float2 F0ScaleBias = brdfLUT.SampleLevel(samLinearWrap, float2(max(dot(surface.normal, toCamera), 0.f), surface.roughness), 0).xy;
 	float3 diffuseIrradiance = SH::CalculateIrradiance(sceneIrradiance.irradianceSH, surface.normal); // Does the cosine lobe scale
 	float3 envLight = EnvironmentBRDF(surface, toCamera, diffuseIrradiance, prefilteredSpecularColor, F0ScaleBias);
 	

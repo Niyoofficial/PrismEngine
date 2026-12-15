@@ -1,6 +1,6 @@
 #pragma once
 
-#include <vulkan/vulkan_core.h>
+#include <volk.h>
 #include "Prism/Render/RenderCommandQueue.h"
 
 namespace Prism::Render::Vulkan
